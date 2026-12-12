@@ -22,6 +22,8 @@ import {
   ClipboardList,
   Eye,
   Lock,
+  Unlock,
+  KeyRound,
   Layers,
   Award,
   Wallet,
@@ -46,6 +48,17 @@ import {
   setDoc,
   onSnapshot
 } from 'firebase/firestore';
+
+// =========================================================================
+// 群組與版主權限設定區 (請依您的需求修改)
+// 1. ADMIN_EMAILS: 允許編輯資料的版主 Google 信箱清單 (全小寫)。留空 [] 則任何已登入 Google 者皆可編輯。
+// 2. GROUP_PASSCODE: 群組查看暗號。設為 '' (空字串) 代表不啟用暗號，群友點開可直接看；
+//    設為例如 '8888' 則群友需輸入暗號才能查看；群組人員異動時改暗號並更新即可踢除舊人。
+// =========================================================================
+const ADMIN_EMAILS = [
+  'a0976246520@gmail.com'
+];
+const GROUP_PASSCODE = '8888';
 
 // 您的 Firebase 專案設定 (taiwan-stock-targets)
 const firebaseConfig = {
@@ -240,12 +253,9 @@ const parseLineWatchlistText = (rawText) => {
   const parsedItems = [];
   let currentItem = null;
 
-  // 支援格式 A: 4916 事欣科 124 / 114 104.5
-  // 支援格式 B: 1802 台玻 65.7 63-63.4 59.2 (無斜線分隔，第一個數字為壓力，後續為支撐)
   const stockStartRegex = /^(\d{4,6})\s+([^\d\s/]+)\s+(.+)$/;
 
   lines.forEach((line) => {
-    // 排除以【劇本】開頭的描述行，避免誤判
     const match = !line.startsWith('【') ? line.match(stockStartRegex) : null;
 
     if (match) {
@@ -258,7 +268,6 @@ const parseLineWatchlistText = (rawText) => {
         resPart = restLevels.slice(0, slashIdx).trim();
         supPart = restLevels.slice(slashIdx + 1).trim();
       } else {
-        // 無斜線時，依空白切分價位區段：第一段視為壓力位，其餘視為支撐位
         const tokens = restLevels.split(/\s+/).filter(Boolean);
         resPart = tokens[0] || '';
         supPart = tokens.slice(1).join(' ') || '';
@@ -304,7 +313,6 @@ const parseLineWatchlistText = (rawText) => {
         currentItem.entryPrice = parseFloat(scriptEntryMatch[1]);
       }
 
-      // 依據劇本關鍵字自動對應 5 大策略分類
       if (line.includes('開高') && (line.includes('回落') || line.includes('不過'))) {
         currentItem.direction = 'SHORT';
         currentItem.strategy = '開高壓力回落(空)';
@@ -380,10 +388,22 @@ export default function App() {
     } catch (e) {
       console.error(e);
     }
-    return 0.15; // 當沖證交稅減半預設 0.15%
+    return 0.15;
   });
 
   const [includeCost, setIncludeCost] = useState(true);
+
+  // 群組暗號解鎖狀態 (綁定目前 GROUP_PASSCODE，若你修改暗號，舊裝置會自動要求重新輸入)
+  const [unlockedCode, setUnlockedCode] = useState(() => {
+    if (!GROUP_PASSCODE) return '';
+    try {
+      return localStorage.getItem('tw_daytrade_group_passcode_v1') || '';
+    } catch (e) {
+      return '';
+    }
+  });
+  const [passcodeInput, setPasscodeInput] = useState('');
+  const [passcodeError, setPasscodeError] = useState('');
 
   // Firebase 登入狀態與雲端同步狀態
   const [currentUser, setCurrentUser] = useState(null);
@@ -396,9 +416,25 @@ export default function App() {
   // 標的清單內的三種檢視模式：'ALL' (全顯示) | 'PNL' (盈虧顯示) | 'LEVELS' (撐壓顯示)
   const [viewMode, setViewMode] = useState('ALL');
 
-  // 版主編輯模式 vs 群友唯讀預覽模式 (已登入 Google 帳號預設為可編輯，未登入則為群友唯讀)
+  // 判斷是否為授權版主帳號 (若 ADMIN_EMAILS 為空則任何登入 Google 者皆可編輯)
+  const isAuthorizedAdmin = useMemo(() => {
+    if (!currentUser) return false;
+    const normalizedWhitelist = ADMIN_EMAILS.map((e) => e.trim().toLowerCase()).filter(Boolean);
+    if (normalizedWhitelist.length === 0) return true;
+    const userEmail = (currentUser.email || '').trim().toLowerCase();
+    return normalizedWhitelist.includes(userEmail);
+  }, [currentUser]);
+
+  // 群組暗號是否已通過 (若 GROUP_PASSCODE 為空則免暗號)
+  const isGroupUnlocked = useMemo(() => {
+    if (!GROUP_PASSCODE) return true;
+    if (isAuthorizedAdmin) return true;
+    return unlockedCode === GROUP_PASSCODE;
+  }, [unlockedCode, isAuthorizedAdmin]);
+
+  // 版主編輯模式 vs 群友唯讀預覽模式
   const [manualReadOnlyPreview, setManualReadOnlyPreview] = useState(false);
-  const isAdminMode = Boolean(currentUser) && !manualReadOnlyPreview;
+  const isAdminMode = isAuthorizedAdmin && !manualReadOnlyPreview;
 
   const [selectedDate, setSelectedDate] = useState(() => {
     const keys = Object.keys(store).sort().reverse();
@@ -428,7 +464,7 @@ export default function App() {
     return () => unsubscribeAuth();
   }, []);
 
-  // 監聽 Firestore 雲端資料即時變更 (群組任何裝置只要開著網頁就會自動收到最新更新)
+  // 監聽 Firestore 雲端資料即時變更
   useEffect(() => {
     const unsubscribeDoc = onSnapshot(
       CLOUD_DOC_REF,
@@ -465,8 +501,9 @@ export default function App() {
     return () => unsubscribeDoc();
   }, []);
 
-  // 當登入的版主更新資料時，自動同步寫入 Firestore
+  // 僅授權版主更新資料時，才同步寫入 Firestore 與 localStorage
   useEffect(() => {
+    if (!isAuthorizedAdmin) return;
     try {
       localStorage.setItem('tw_daytrade_tracker_final_v1', JSON.stringify(store));
     } catch (e) {
@@ -486,9 +523,10 @@ export default function App() {
       console.error('Failed to sync store to Firestore:', err);
       showToast('雲端同步失敗，請檢查 Firestore 安全規則是否允許您的帳號寫入');
     });
-  }, [store, currentUser, isApplyingCloudSnapshot]);
+  }, [store, currentUser, isAuthorizedAdmin, isApplyingCloudSnapshot]);
 
   useEffect(() => {
+    if (!isAuthorizedAdmin) return;
     try {
       localStorage.setItem('tw_daytrade_strategies_final_v1', JSON.stringify(strategies));
     } catch (e) {
@@ -504,62 +542,10 @@ export default function App() {
       },
       { merge: true }
     ).catch((err) => console.error('Failed to sync strategies:', err));
-  }, [strategies, currentUser, isApplyingCloudSnapshot]);
-
-  // Google 帳號登入 / 登出
-  const handleGoogleLogin = async () => {
-    try {
-      const result = await signInWithPopup(auth, googleProvider);
-      showToast(`已登入版主帳號：${result.user.email || 'Google 帳號'}`);
-    } catch (err) {
-      console.error('Google sign-in failed:', err);
-      showToast('Google 登入失敗，請確認 Firebase 已開啟 Google 登入方式');
-    }
-  };
-
-  const handleGoogleLogout = async () => {
-    try {
-      await signOut(auth);
-      showToast('已登出版主帳號，切換為群友唯讀模式');
-    } catch (err) {
-      console.error('Sign-out failed:', err);
-    }
-  };
-
-  // 新增自訂策略分類
-  const handleAddStrategyOption = (newStratName) => {
-    const trimmed = String(newStratName || '').trim();
-    if (!trimmed) return false;
-    if (strategies.includes(trimmed)) {
-      showToast(`策略「${trimmed}」已存在`);
-      return true;
-    }
-    setStrategies((prev) => [...prev, trimmed]);
-    showToast(`已新增策略分類：「${trimmed}」`);
-    return true;
-  };
-
-  // 刪除策略分類
-  const handleDeleteStrategyOption = (targetStrat) => {
-    if (strategies.length <= 1) {
-      showToast('至少需保留 1 個策略分類');
-      return;
-    }
-    setStrategies((prev) => prev.filter((s) => s !== targetStrat));
-    if (strategyFilter === targetStrat) {
-      setStrategyFilter('ALL');
-    }
-    showToast(`已刪除策略：「${targetStrat}」`);
-  };
-
-  // 還原預設 5 大策略分類
-  const handleResetDefaultStrategies = () => {
-    setStrategies(DEFAULT_STRATEGIES);
-    setStrategyFilter('ALL');
-    showToast('已還原預設 5 大策略分類');
-  };
+  }, [strategies, currentUser, isAuthorizedAdmin, isApplyingCloudSnapshot]);
 
   useEffect(() => {
+    if (!isAuthorizedAdmin) return;
     try {
       localStorage.setItem('tw_daytrade_fee_discount_v3', feeDiscountInput);
       localStorage.setItem('tw_daytrade_tax_rate_v3', String(taxRatePct));
@@ -578,11 +564,102 @@ export default function App() {
       },
       { merge: true }
     ).catch((err) => console.error('Failed to sync cost config:', err));
-  }, [feeDiscountInput, taxRatePct, includeCost, currentUser, isApplyingCloudSnapshot]);
+  }, [feeDiscountInput, taxRatePct, includeCost, currentUser, isAuthorizedAdmin, isApplyingCloudSnapshot]);
 
   const showToast = (msg) => {
     setToastMsg(msg);
     setTimeout(() => setToastMsg(null), 3200);
+  };
+
+  // 驗證群組暗號
+  const handleUnlockPasscode = (e) => {
+    e.preventDefault();
+    if (passcodeInput.trim() === GROUP_PASSCODE) {
+      setUnlockedCode(GROUP_PASSCODE);
+      setPasscodeError('');
+      try {
+        localStorage.setItem('tw_daytrade_group_passcode_v1', GROUP_PASSCODE);
+      } catch (err) {
+        console.error(err);
+      }
+      showToast('群組暗號驗證成功，已進入當沖規劃表');
+    } else {
+      setPasscodeError('群組暗號錯誤，請向群組版主索取最新暗號');
+    }
+  };
+
+  // 群友重新鎖定暗號
+  const handleLockPasscode = () => {
+    setUnlockedCode('');
+    setPasscodeInput('');
+    try {
+      localStorage.removeItem('tw_daytrade_group_passcode_v1');
+    } catch (err) {
+      console.error(err);
+    }
+    showToast('已鎖定群組畫面');
+  };
+
+  // Google 帳號登入 / 登出
+  const handleGoogleLogin = async () => {
+    try {
+      const result = await signInWithPopup(auth, googleProvider);
+      const emailLower = (result.user.email || '').trim().toLowerCase();
+      const whitelistLower = ADMIN_EMAILS.map((e) => e.trim().toLowerCase()).filter(Boolean);
+      if (whitelistLower.length > 0 && !whitelistLower.includes(emailLower)) {
+        showToast(`此帳號 (${result.user.email}) 非授權版主，僅可唯讀檢視`);
+      } else {
+        showToast(`已登入版主帳號：${result.user.email || 'Google 帳號'}`);
+      }
+    } catch (err) {
+      console.error('Google sign-in failed:', err);
+      showToast('Google 登入失敗，請確認 Firebase 已開啟 Google 登入方式');
+    }
+  };
+
+  const handleGoogleLogout = async () => {
+    try {
+      await signOut(auth);
+      showToast('已登出版主帳號，切換為群友唯讀模式');
+    } catch (err) {
+      console.error('Sign-out failed:', err);
+    }
+  };
+
+  // 新增自訂策略分類
+  const handleAddStrategyOption = (newStratName) => {
+    if (!isAdminMode) return false;
+    const trimmed = String(newStratName || '').trim();
+    if (!trimmed) return false;
+    if (strategies.includes(trimmed)) {
+      showToast(`策略「${trimmed}」已存在`);
+      return true;
+    }
+    setStrategies((prev) => [...prev, trimmed]);
+    showToast(`已新增策略分類：「${trimmed}」`);
+    return true;
+  };
+
+  // 刪除策略分類
+  const handleDeleteStrategyOption = (targetStrat) => {
+    if (!isAdminMode) return;
+    if (strategies.length <= 1) {
+      showToast('至少需保留 1 個策略分類');
+      return;
+    }
+    setStrategies((prev) => prev.filter((s) => s !== targetStrat));
+    if (strategyFilter === targetStrat) {
+      setStrategyFilter('ALL');
+    }
+    showToast(`已刪除策略：「${targetStrat}」`);
+  };
+
+  // 還原預設 5 大策略分類
+  const handleResetDefaultStrategies = () => {
+    if (!isAdminMode) return;
+    setStrategies(DEFAULT_STRATEGIES);
+    setStrategyFilter('ALL');
+    showToast('已還原預設 5 大策略分類');
   };
 
   // 安全轉換手續費折數 (預設 2 折 -> 2)
@@ -599,8 +676,8 @@ export default function App() {
     };
   }, [feeDiscountInput, taxRatePct, includeCost]);
 
-  // 處理手續費折數輸入：允許完全清空與任意折數（如 2, 2.5, 6, 10）
   const handleFeeDiscountChange = (e) => {
+    if (!isAdminMode) return;
     const raw = e.target.value;
     if (raw === '' || /^\d*\.?\d*$/.test(raw)) {
       setFeeDiscountInput(raw);
@@ -608,6 +685,7 @@ export default function App() {
   };
 
   const handleFeeDiscountBlur = () => {
+    if (!isAdminMode) return;
     if (feeDiscountInput.trim() === '') {
       setFeeDiscountInput('2');
       return;
@@ -631,6 +709,7 @@ export default function App() {
   }, [store, selectedDate]);
 
   const updateDayData = (updater) => {
+    if (!isAdminMode) return;
     setStore((prev) => {
       const existing = prev[selectedDate] || {
         date: selectedDate,
@@ -646,7 +725,7 @@ export default function App() {
   const handleDateChange = (newDate) => {
     if (!newDate) return;
     setSelectedDate(newDate);
-    if (!store[newDate]) {
+    if (isAdminMode && !store[newDate]) {
       setStore((prev) => ({
         ...prev,
         [newDate]: {
@@ -658,6 +737,7 @@ export default function App() {
   };
 
   const handleCopyFromPrevious = () => {
+    if (!isAdminMode) return;
     const otherDates = allDates.filter(
       (d) => d !== selectedDate && (store[d]?.items?.length || 0) > 0
     );
@@ -680,13 +760,14 @@ export default function App() {
   };
 
   const handleResetDemo = () => {
+    if (!isAdminMode) return;
     const emptyData = getEmptyInitialData(todayStr);
     setStore(emptyData);
     setSelectedDate(todayStr);
     showToast('已清空所有標的資料，可開始新增每日規劃');
   };
 
-  // 當日 KPI 統計 (依據個別標的股價與張數加總實際成交本金與實際損益)
+  // 當日 KPI 統計
   const dayStats = useMemo(() => {
     const items = currentDayData.items;
     const totalCount = items.length;
@@ -727,7 +808,7 @@ export default function App() {
     };
   }, [currentDayData.items, costConfig]);
 
-  // 績效表統計分頁專用的全期 / 單日 / 自訂區間聚合統計 (依各檔個別股價 × 張數計算)
+  // 績效表統計分頁專用的全期 / 單日 / 自訂區間聚合統計
   const comprehensiveStats = useMemo(() => {
     const sortedAllDates = Object.keys(store).sort().reverse();
     let targetDates = sortedAllDates;
@@ -791,7 +872,6 @@ export default function App() {
       }
     });
 
-    // 依策略劇本分組統計
     const strategyMap = {};
     allTargetItems.forEach((item) => {
       const key = item.strategy || '未分類策略';
@@ -937,6 +1017,7 @@ export default function App() {
   };
 
   const handleSaveModalItem = (formItem) => {
+    if (!isAdminMode) return;
     const calculated = recalculateRiskLevels(formItem);
     if (editingItem) {
       updateDayData((day) => ({
@@ -962,6 +1043,7 @@ export default function App() {
   };
 
   const handleImportParsedText = () => {
+    if (!isAdminMode) return;
     const parsed = parseLineWatchlistText(pasteText);
     if (parsed.length === 0) {
       showToast('無法辨識格式，請確認格式如：4916 事欣科 124 / 114 104.5');
@@ -976,7 +1058,6 @@ export default function App() {
     showToast(`成功解析並匯入 ${parsed.length} 檔規劃標的！`);
   };
 
-  // 一鍵複製適合貼進 LINE 群組的戰報文字
   const handleCopyGroupReport = () => {
     const costLabel = costConfig.includeCost
       ? `已扣手續費${costConfig.feeDiscount}折+稅${costConfig.taxRatePct}%`
@@ -1021,9 +1102,72 @@ export default function App() {
     }
   };
 
+  // 若啟用群組暗號且尚未解鎖，顯示群組通行碼驗證畫面 (版主也可從此登入)
+  if (!isGroupUnlocked) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4 font-sans">
+        <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-5">
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400">
+              <KeyRound className="w-6 h-6" />
+            </div>
+            <div>
+              <h1 className="text-lg font-extrabold text-white">
+                台股當沖規劃與盤後績效表
+              </h1>
+              <p className="text-xs text-slate-400">
+                群組專屬閱覽・請輸入本期群組暗號
+              </p>
+            </div>
+          </div>
+
+          <form onSubmit={handleUnlockPasscode} className="space-y-3">
+            <div>
+              <label className="block text-xs text-slate-400 mb-1.5">
+                群組通行暗號
+              </label>
+              <input
+                type="password"
+                value={passcodeInput}
+                onChange={(e) => {
+                  setPasscodeInput(e.target.value);
+                  setPasscodeError('');
+                }}
+                placeholder="請輸入群組暗號"
+                className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm font-mono text-white focus:outline-none focus:border-amber-500"
+              />
+              {passcodeError && (
+                <p className="mt-1.5 text-xs text-rose-400">{passcodeError}</p>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-sm font-bold shadow-lg shadow-amber-500/20 transition"
+            >
+              驗證並進入群組看板
+            </button>
+          </form>
+
+          <div className="pt-3 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
+            <span>版主直接登入：</span>
+            <button
+              type="button"
+              onClick={handleGoogleLogin}
+              className="flex items-center gap-1 text-amber-300 hover:text-amber-200 font-semibold"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              <span>版主 Google 登入</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 pb-16 font-sans selection:bg-amber-500/30 selection:text-amber-200">
-      {/* 浮動提示訊息 (取代 alert) */}
+      {/* 浮動提示訊息 */}
       {toastMsg && (
         <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2 bg-slate-800 border border-amber-500/40 text-amber-200 px-4 py-3 rounded-xl shadow-2xl text-xs sm:text-sm font-medium animate-fade-in">
           <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
@@ -1060,16 +1204,17 @@ export default function App() {
 
           {/* 右側控制列：交易成本設定、日期選擇、版主/群友模式切換 */}
           <div className="flex flex-wrap items-center gap-2">
-            {/* 交易成本設定列：手續費預設 2 折 + 當沖證交稅折半 0.15% + 可自由修改 */}
+            {/* 交易成本設定列 */}
             <div className="flex flex-wrap items-center bg-slate-900 border border-slate-700/80 rounded-xl px-2.5 py-1.5 gap-2">
               <button
                 type="button"
+                disabled={!isAdminMode}
                 onClick={() => setIncludeCost((v) => !v)}
                 className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-bold border transition ${
                   includeCost
                     ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
                     : 'bg-slate-950 text-slate-400 border-slate-800'
-                }`}
+                } ${!isAdminMode ? 'opacity-75 cursor-default' : ''}`}
               >
                 <Percent className="w-3 h-3" />
                 {includeCost ? '已計稅費' : '未計稅費'}
@@ -1080,20 +1225,22 @@ export default function App() {
                 <input
                   type="text"
                   inputMode="decimal"
+                  disabled={!isAdminMode}
                   value={feeDiscountInput}
                   onChange={handleFeeDiscountChange}
                   onBlur={handleFeeDiscountBlur}
                   aria-label="手續費折數"
-                  className="w-11 bg-slate-950 border border-slate-700 rounded-lg px-1.5 py-0.5 font-mono font-bold text-amber-300 text-center focus:outline-none focus:border-amber-400"
+                  className="w-11 bg-slate-950 border border-slate-700 rounded-lg px-1.5 py-0.5 font-mono font-bold text-amber-300 text-center focus:outline-none focus:border-amber-400 disabled:opacity-75"
                 />
                 <span className="text-slate-400">折</span>
               </div>
 
               <select
+                disabled={!isAdminMode}
                 value={taxRatePct}
                 onChange={(e) => setTaxRatePct(parseFloat(e.target.value))}
                 aria-label="證交稅率"
-                className="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-xs text-slate-200 focus:outline-none focus:border-amber-400"
+                className="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-xs text-slate-200 focus:outline-none focus:border-amber-400 disabled:opacity-75"
               >
                 <option value={0.15}>當沖稅減半 0.15%</option>
                 <option value={0.3}>一般證交稅 0.3%</option>
@@ -1117,31 +1264,46 @@ export default function App() {
               />
             </div>
 
+            {/* 若啟用群組暗號且非版主，提供重新鎖定按鈕 */}
+            {GROUP_PASSCODE && !isAuthorizedAdmin && (
+              <button
+                type="button"
+                onClick={handleLockPasscode}
+                title="鎖定群組畫面"
+                className="flex items-center gap-1 px-2.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-slate-300 transition"
+              >
+                <Unlock className="w-3.5 h-3.5 text-amber-400" />
+                <span className="hidden sm:inline">鎖定</span>
+              </button>
+            )}
+
             {/* 版主 / 群友唯讀切換按鈕 + Google 登入 */}
             {currentUser ? (
               <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setManualReadOnlyPreview((v) => !v)}
-                  title="模擬分享給群組時，群友看到的唯讀畫面"
-                  className={`flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition ${
-                    !manualReadOnlyPreview
-                      ? 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
-                      : 'bg-sky-500/20 border-sky-500/40 text-sky-300'
-                  }`}
-                >
-                  {!manualReadOnlyPreview ? (
-                    <>
-                      <Eye className="w-3.5 h-3.5 text-sky-400" />
-                      <span className="hidden md:inline">預覽群友視角</span>
-                    </>
-                  ) : (
-                    <>
-                      <Lock className="w-3.5 h-3.5 text-amber-400" />
-                      <span>切回版主編輯</span>
-                    </>
-                  )}
-                </button>
+                {isAuthorizedAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => setManualReadOnlyPreview((v) => !v)}
+                    title="模擬分享給群組時，群友看到的唯讀畫面"
+                    className={`flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition ${
+                      !manualReadOnlyPreview
+                        ? 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
+                        : 'bg-sky-500/20 border-sky-500/40 text-sky-300'
+                    }`}
+                  >
+                    {!manualReadOnlyPreview ? (
+                      <>
+                        <Eye className="w-3.5 h-3.5 text-sky-400" />
+                        <span className="hidden md:inline">預覽群友視角</span>
+                      </>
+                    ) : (
+                      <>
+                        <Lock className="w-3.5 h-3.5 text-amber-400" />
+                        <span>切回版主編輯</span>
+                      </>
+                    )}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={handleGoogleLogout}
@@ -1252,11 +1414,11 @@ export default function App() {
       </header>
 
       {/* =====================================================================
-          分頁一：每日標的清單 (支援 全顯示 / 盈虧顯示 / 撐壓顯示)
+          分頁一：每日標的清單
          ===================================================================== */}
       {activeTab === 'WATCHLIST' && (
         <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-5 space-y-5">
-          {/* 頂部精簡狀態摘要條 (依各檔實際進場股價 × 張數彙整) */}
+          {/* 頂部精簡狀態摘要條 */}
           <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 bg-slate-900/80 border border-slate-800 rounded-2xl p-3.5">
             <div className="flex items-center justify-between lg:justify-start lg:gap-3 px-2">
               <span className="text-xs text-slate-400">當日觸價進場</span>
@@ -1312,9 +1474,8 @@ export default function App() {
             </div>
           </div>
 
-          {/* 檢視模式切換器 (全顯示 / 盈虧顯示 / 撐壓顯示) + 版主操作工具列 */}
+          {/* 檢視模式切換器 + 版主操作工具列 */}
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-slate-900/60 border border-slate-800 p-3.5 rounded-2xl">
-            {/* 左側：三段式顯示模式切換按鈕 */}
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-semibold text-slate-400 flex items-center gap-1 mr-1">
                 <Layers className="w-3.5 h-3.5 text-amber-400" />
@@ -1322,21 +1483,9 @@ export default function App() {
               </span>
               <div className="inline-flex bg-slate-950 p-1 rounded-xl border border-slate-800">
                 {[
-                  {
-                    key: 'ALL',
-                    label: '全顯示',
-                    desc: '完整撐壓、智慧單與盈虧'
-                  },
-                  {
-                    key: 'PNL',
-                    label: '盈虧顯示',
-                    desc: '只看標的與盈/虧/無操作'
-                  },
-                  {
-                    key: 'LEVELS',
-                    label: '撐壓顯示',
-                    desc: '只看標的、撐壓與策略'
-                  }
+                  { key: 'ALL', label: '全顯示', desc: '完整撐壓、智慧單與盈虧' },
+                  { key: 'PNL', label: '盈虧顯示', desc: '只看標的與盈/虧/無操作' },
+                  { key: 'LEVELS', label: '撐壓顯示', desc: '只看標的、撐壓與策略' }
                 ].map((mode) => (
                   <button
                     key={mode.key}
@@ -1354,7 +1503,6 @@ export default function App() {
                 ))}
               </div>
 
-              {/* 狀態快速篩選 */}
               {viewMode !== 'LEVELS' && (
                 <select
                   value={statusFilter}
@@ -1398,7 +1546,6 @@ export default function App() {
               )}
             </div>
 
-            {/* 右側：新增、貼上與分享按鈕 */}
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
@@ -1455,7 +1602,7 @@ export default function App() {
             </div>
           </div>
 
-          {/* 標的列表渲染區 (依 viewMode 呈現三種不同排版) */}
+          {/* 標的列表渲染區 */}
           {filteredItems.length === 0 ? (
             <div className="bg-slate-900/50 border border-dashed border-slate-800 rounded-2xl p-12 text-center space-y-3">
               <p className="text-slate-400 text-sm">
@@ -1484,9 +1631,6 @@ export default function App() {
               )}
             </div>
           ) : viewMode === 'PNL' ? (
-            /* ===============================================================
-               檢視模式 B：「盈虧顯示」— 只顯示「標的」與「盈 / 虧 / 無操作」
-               =============================================================== */
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {filteredItems.map((item) => {
                 const settled = getItemSettlement(item, costConfig);
@@ -1495,7 +1639,6 @@ export default function App() {
                     key={item.id}
                     className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex items-center justify-between gap-3 shadow"
                   >
-                    {/* 左側：股票代碼與名稱 */}
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
                         <span className="font-mono text-base font-bold text-amber-300 bg-amber-500/10 px-2 py-0.5 rounded-lg border border-amber-500/20">
@@ -1529,7 +1672,6 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* 右側：盈 / 虧 / 無操作 狀態按鈕或唯讀徽章 + 編輯/刪除 */}
                     <div className="flex items-center gap-1.5 shrink-0">
                       {isAdminMode ? (
                         <>
@@ -1630,9 +1772,6 @@ export default function App() {
               })}
             </div>
           ) : viewMode === 'LEVELS' ? (
-            /* ===============================================================
-               檢視模式 C：「撐壓顯示」— 只顯示「標的」、「壓力/支撐」與「策略」
-               =============================================================== */
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
               {filteredItems.map((item) => {
                 const isShort = item.direction === 'SHORT';
@@ -1641,7 +1780,6 @@ export default function App() {
                     key={item.id}
                     className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3 shadow hover:border-slate-700 transition"
                   >
-                    {/* 標的表頭與編輯/刪除操作 */}
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
                         <span className="font-mono text-base font-bold text-amber-300 bg-amber-500/10 px-2.5 py-0.5 rounded-lg border border-amber-500/20 shrink-0">
@@ -1688,7 +1826,6 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* 壓力與支撐區塊 */}
                     <div className="grid grid-cols-2 gap-2 font-mono">
                       <div className="bg-rose-950/40 border border-rose-800/40 rounded-xl p-2.5">
                         <div className="text-[11px] text-rose-300/80 mb-0.5">關鍵壓力位</div>
@@ -1704,7 +1841,6 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* 策略分類與劇本說明 (前綴改為「策略：」，劇本1/劇本2 上下垂直排列) */}
                     <div className="bg-slate-950/70 border border-slate-800/90 rounded-xl p-2.5 space-y-1">
                       <div className="text-xs font-bold text-sky-300">
                         策略：{item.strategy}
@@ -1722,9 +1858,6 @@ export default function App() {
               })}
             </div>
           ) : (
-            /* ===============================================================
-               檢視模式 A：「全顯示」— 完整撐壓、智慧單設定與盤後結算
-               =============================================================== */
             <div className="space-y-3">
               {filteredItems.map((item) => {
                 const isShort = item.direction === 'SHORT';
@@ -1749,7 +1882,6 @@ export default function App() {
                     }`}
                   >
                     <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
-                      {/* 區塊 1：標的名稱、方向與關鍵撐壓 (4 欄) */}
                       <div className="lg:col-span-4 space-y-2">
                         <div className="flex items-center justify-between lg:justify-start gap-2.5">
                           <div className="flex items-center gap-2">
@@ -1798,7 +1930,6 @@ export default function App() {
                           </span>
                         </div>
 
-                        {/* 黃圈修改：前綴改為「策略：」；綠圈修改：【劇本1】【劇本2】上下垂直排列 */}
                         <div className="text-xs text-slate-400 space-y-1">
                           <div className="font-semibold text-sky-300">
                             策略：{item.strategy}
@@ -1813,10 +1944,8 @@ export default function App() {
                         </div>
                       </div>
 
-                      {/* 區塊 2：智慧單參數 (5 欄) */}
                       <div className="lg:col-span-5 bg-slate-950/70 border border-slate-800/90 rounded-xl p-3 space-y-2.5">
                         <div className="grid grid-cols-3 gap-2">
-                          {/* 預掛進場價與張數 */}
                           <div className="bg-slate-900 p-2 rounded-lg border border-slate-800">
                             <div className="flex items-center justify-between mb-1">
                               <label className="text-[11px] text-slate-400">
@@ -1866,7 +1995,6 @@ export default function App() {
                             </div>
                           </div>
 
-                          {/* 智慧停損 */}
                           <div className="bg-slate-900 p-2 rounded-lg border border-slate-800">
                             <div className="flex items-center justify-between mb-1">
                               <span className="text-[11px] text-emerald-400 font-medium">
@@ -1929,7 +2057,6 @@ export default function App() {
                             </div>
                           </div>
 
-                          {/* 智慧停利 */}
                           <div className="bg-slate-900 p-2 rounded-lg border border-slate-800">
                             <div className="flex items-center justify-between mb-1">
                               <span className="text-[11px] text-rose-400 font-medium">
@@ -2043,7 +2170,6 @@ export default function App() {
                         )}
                       </div>
 
-                      {/* 區塊 3：盤後績效判定 (3 欄) */}
                       <div className="lg:col-span-3 flex flex-col justify-between gap-2.5">
                         <div className="flex items-center justify-between">
                           <span className="text-xs font-medium text-slate-400">
@@ -2190,11 +2316,10 @@ export default function App() {
       )}
 
       {/* =====================================================================
-          分頁二：績效表統計 (專注於總結算、每日績效明細、策略勝率比較)
+          分頁二：績效表統計
          ===================================================================== */}
       {activeTab === 'STATS' && (
         <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 space-y-6">
-          {/* 統計範圍切換與戰報匯出列 */}
           <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-900/80 border border-slate-800 p-4 rounded-2xl">
             <div className="flex flex-wrap items-center gap-2">
               <Award className="w-5 h-5 text-amber-400" />
@@ -2282,7 +2407,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* 4 張核心績效統計 KPI 卡片 (依據各檔個別股價 × 張數彙整) */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-lg">
               <div className="text-xs text-slate-400 mb-1.5">總規劃 vs 實際進場</div>
@@ -2357,7 +2481,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* 表格 1：每日歷史績效統計表 */}
           <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-lg">
             <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
               <h3 className="text-sm sm:text-base font-bold text-white">
@@ -2443,7 +2566,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* 表格 2：各劇本策略績效表現 */}
           <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-lg">
             <div className="px-5 py-4 border-b border-slate-800">
               <h3 className="text-sm sm:text-base font-bold text-white">
@@ -2509,7 +2631,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* 表格 3：已結算標的完整明細表 */}
           <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-lg">
             <div className="px-5 py-4 border-b border-slate-800">
               <h3 className="text-sm sm:text-base font-bold text-white">
@@ -2616,7 +2737,7 @@ export default function App() {
       )}
 
       {/* Modal 1: 手動新增 / 詳細編輯標的 */}
-      {isAddModalOpen && (
+      {isAddModalOpen && isAdminMode && (
         <StockFormModal
           initialItem={editingItem}
           strategies={strategies}
@@ -2630,8 +2751,8 @@ export default function App() {
         />
       )}
 
-      {/* Modal 3: 策略分類管理 (新增 / 刪除 / 還原預設) */}
-      {isStrategyModalOpen && (
+      {/* Modal 3: 策略分類管理 */}
+      {isStrategyModalOpen && isAdminMode && (
         <StrategyManagerModal
           strategies={strategies}
           onAdd={handleAddStrategyOption}
@@ -2642,7 +2763,7 @@ export default function App() {
       )}
 
       {/* Modal 2: 貼上 LINE 劇本一鍵解析匯入 */}
-      {isPasteModalOpen && (
+      {isPasteModalOpen && isAdminMode && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-xl w-full p-5 sm:p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
@@ -2698,7 +2819,7 @@ export default function App() {
   );
 }
 
-// 策略分類管理 Modal (支援自由新增、刪除與還原預設 5 大類)
+// 策略分類管理 Modal
 function StrategyManagerModal({ strategies, onAdd, onDelete, onReset, onClose }) {
   const [newName, setNewName] = useState('');
 
@@ -2888,7 +3009,6 @@ function StockFormModal({
           </button>
         </div>
 
-        {/* 基本標的資訊 */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
             <label className="block text-xs text-slate-400 mb-1">股票代碼 *</label>
@@ -2941,7 +3061,6 @@ function StockFormModal({
           </div>
         </div>
 
-        {/* 關鍵撐壓點位 */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className="block text-xs text-rose-300 mb-1">
@@ -2969,7 +3088,6 @@ function StockFormModal({
           </div>
         </div>
 
-        {/* 策略分類（支援自由新增與刪除）與預掛進場價、張數 */}
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
           <div className="sm:col-span-6">
             <div className="flex items-center justify-between mb-1">
@@ -3061,9 +3179,7 @@ function StockFormModal({
           </div>
         </div>
 
-        {/* 智慧單停損 & 停利雙模式設定區 */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-slate-950/90 border border-slate-800 p-4 rounded-xl">
-          {/* 停損設定 */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-emerald-400">
@@ -3138,7 +3254,6 @@ function StockFormModal({
             </div>
           </div>
 
-          {/* 停利設定 */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-rose-400">
@@ -3232,7 +3347,6 @@ function StockFormModal({
           </div>
         </div>
 
-        {/* 劇本細節筆記與實際出場價 */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div className="sm:col-span-2">
             <label className="block text-xs text-slate-400 mb-1">
