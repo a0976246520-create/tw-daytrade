@@ -35,49 +35,26 @@ import {
   ExternalLink,
   Download
 } from 'lucide-react';
-import { initializeApp } from 'firebase/app';
-import {
-  getAuth,
-  GoogleAuthProvider,
-  signInWithPopup,
-  signOut,
-  onAuthStateChanged
-} from 'firebase/auth';
-import {
-  getFirestore,
-  doc,
-  setDoc,
-  onSnapshot
-} from 'firebase/firestore';
+import { createClient } from '@supabase/supabase-js';
 
 // =========================================================================
-// 群組與版主權限設定區 (請依您的需求修改)
-// 1. ADMIN_EMAILS: 允許編輯資料的版主 Google 信箱清單 (全小寫)。留空 [] 則任何已登入 Google 者皆可編輯。
-// 2. GROUP_PASSCODE: 群組查看暗號。設為 '' (空字串) 代表不啟用暗號，群友點開可直接看；
-//    設為例如 '8888' 則群友需輸入暗號才能查看；群組人員異動時改暗號並更新即可踢除舊人。
+// 群組與版主權限設定區
+// 1. ADMIN_EMAILS: 允許編輯資料的版主信箱清單 (全小寫)。
+// 2. GROUP_PASSCODE: 群組查看暗號。設為 '' 代表群友點開可直接看；設為 '8888' 則需輸入暗號。
 // =========================================================================
 const ADMIN_EMAILS = [
   'a0976246520@gmail.com'
 ];
 const GROUP_PASSCODE = '8888';
 
-// 您的 Firebase 專案設定 (taiwan-stock-targets)
-const firebaseConfig = {
-  apiKey: 'AIzaSyAxfYMNvOxnaDripjQH3WmdcGb_F1bQDK8',
-  authDomain: 'taiwan-stock-targets.firebaseapp.com',
-  projectId: 'taiwan-stock-targets',
-  storageBucket: 'taiwan-stock-targets.firebasestorage.app',
-  messagingSenderId: '68821884192',
-  appId: '1:68821884192:web:5924668c81d7d13d71cb45',
-  measurementId: 'G-8W3EP03R0S'
-};
+// 您的 Supabase 專案連線設定 (不限制每日讀寫次數)
+const SUPABASE_URL = 'https://yvojpeixvftxoavswasn.supabase.co';
+const SUPABASE_ANON_KEY = 'sb_publishable_qUYlpMcZnA8TYZ2pCBv3xg_charTruZ';
 
-// 初始化 Firebase 服務 (外層單例初始化)
-const firebaseApp = initializeApp(firebaseConfig);
-const auth = getAuth(firebaseApp);
-const db = getFirestore(firebaseApp);
-const googleProvider = new GoogleAuthProvider();
-const CLOUD_DOC_REF = doc(db, 'daytrade_tracker', 'shared_workspace');
+// 初始化 Supabase 客戶端
+const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const WORKSPACE_TABLE = 'daytrade_workspace';
+const WORKSPACE_ID = 'shared_workspace';
 
 // 預設 5 大核心策略分類
 const DEFAULT_STRATEGIES = [
@@ -442,10 +419,15 @@ export default function App() {
   const [passcodeInput, setPasscodeInput] = useState('');
   const [passcodeError, setPasscodeError] = useState('');
 
+  // Supabase 登入狀態與雲端同步狀態
   const [currentUser, setCurrentUser] = useState(null);
   const [cloudSyncStatus, setCloudSyncStatus] = useState('connecting');
   const [lastErrorDetail, setLastErrorDetail] = useState('');
-  const [quotaExceededToday, setQuotaExceededToday] = useState(false);
+  const [isAdminLoginModalOpen, setIsAdminLoginModalOpen] = useState(false);
+  const [adminEmailInput, setAdminEmailInput] = useState(ADMIN_EMAILS[0] || '');
+  const [adminPasswordInput, setAdminPasswordInput] = useState('');
+  const [adminLoginError, setAdminLoginError] = useState('');
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
 
   const [activeTab, setActiveTab] = useState('WATCHLIST');
   const [viewMode, setViewMode] = useState('ALL');
@@ -535,85 +517,135 @@ export default function App() {
     }
   }, []);
 
-  // 監聽 Firebase Auth 登入狀態
+  const applyRemoteWorkspaceData = useCallback((cloudData) => {
+    if (!cloudData || typeof cloudData !== 'object') return;
+    if (localMutationSeqRef.current > lastSyncedSeqRef.current) {
+      return;
+    }
+
+    if (cloudData.store && typeof cloudData.store === 'object' && Object.keys(cloudData.store).length > 0) {
+      setStore(cloudData.store);
+      try {
+        localStorage.setItem(
+          'tw_daytrade_tracker_final_v1',
+          JSON.stringify(cloudData.store)
+        );
+      } catch (e) {
+        console.error(e);
+      }
+    }
+    if (Array.isArray(cloudData.strategies) && cloudData.strategies.length > 0) {
+      setStrategies(cloudData.strategies);
+    }
+    if (typeof cloudData.feeDiscountInput === 'string') {
+      setFeeDiscountInput(cloudData.feeDiscountInput);
+    }
+    if (typeof cloudData.taxRatePct === 'number') {
+      setTaxRatePct(cloudData.taxRatePct);
+    }
+    if (typeof cloudData.includeCost === 'boolean') {
+      setIncludeCost(cloudData.includeCost);
+    }
+  }, []);
+
+  // 監聽 Supabase Auth 登入狀態
   useEffect(() => {
-    const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
-      setCurrentUser(user);
-      if (user) {
+    let mounted = true;
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (!mounted) return;
+      setCurrentUser(session?.user || null);
+      if (session?.user) {
         setManualReadOnlyPreview(false);
       }
     });
-    return () => unsubscribeAuth();
+
+    const {
+      data: { subscription }
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!mounted) return;
+      setCurrentUser(session?.user || null);
+      if (session?.user) {
+        setManualReadOnlyPreview(false);
+      }
+    });
+
+    return () => {
+      mounted = false;
+      subscription.unsubscribe();
+    };
   }, []);
 
-  // 監聽 Firestore 雲端文件即時快照（純接收，不反向觸發寫入）
+  // 初始讀取與監聽 Supabase Realtime 即時同步
   useEffect(() => {
-    const unsubscribeDoc = onSnapshot(
-      CLOUD_DOC_REF,
-      (snapshot) => {
-        setCloudSyncStatus((prev) => (prev === 'quota' ? 'quota' : 'synced'));
-        if (!snapshot.exists()) return;
-        const cloudData = snapshot.data();
+    let mounted = true;
 
-        // 若本地尚有未送出的較新操作，先不覆蓋本地畫面
-        if (localMutationSeqRef.current > lastSyncedSeqRef.current) {
+    const fetchInitialWorkspace = async () => {
+      try {
+        const { data, error } = await supabase
+          .from(WORKSPACE_TABLE)
+          .select('data')
+          .eq('id', WORKSPACE_ID)
+          .maybeSingle();
+
+        if (!mounted) return;
+        if (error) {
+          console.error('Supabase fetch error:', error);
+          setCloudSyncStatus('error');
+          setLastErrorDetail(`[${error.code || 'SUPABASE_READ'}] ${error.message}`);
           return;
         }
+        setCloudSyncStatus('synced');
+        if (data?.data) {
+          applyRemoteWorkspaceData(data.data);
+        }
+      } catch (err) {
+        if (!mounted) return;
+        console.error('Supabase fetch exception:', err);
+        setCloudSyncStatus('error');
+      }
+    };
 
-        if (cloudData.store && typeof cloudData.store === 'object') {
-          setStore(cloudData.store);
-          try {
-            localStorage.setItem(
-              'tw_daytrade_tracker_final_v1',
-              JSON.stringify(cloudData.store)
-            );
-          } catch (e) {
-            console.error(e);
+    fetchInitialWorkspace();
+
+    const channel = supabase
+      .channel('public:daytrade_workspace')
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: WORKSPACE_TABLE,
+          filter: `id=eq.${WORKSPACE_ID}`
+        },
+        (payload) => {
+          setCloudSyncStatus('synced');
+          if (payload?.new?.data) {
+            applyRemoteWorkspaceData(payload.new.data);
           }
         }
-        if (Array.isArray(cloudData.strategies) && cloudData.strategies.length > 0) {
-          setStrategies(cloudData.strategies);
+      )
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          setCloudSyncStatus('synced');
         }
-        if (typeof cloudData.feeDiscountInput === 'string') {
-          setFeeDiscountInput(cloudData.feeDiscountInput);
-        }
-        if (typeof cloudData.taxRatePct === 'number') {
-          setTaxRatePct(cloudData.taxRatePct);
-        }
-        if (typeof cloudData.includeCost === 'boolean') {
-          setIncludeCost(cloudData.includeCost);
-        }
-      },
-      (err) => {
-        console.error('Firestore onSnapshot error:', err);
-        const isQuota =
-          err?.code === 'resource-exhausted' ||
-          String(err?.message || '').toLowerCase().includes('quota');
-        if (isQuota) {
-          setQuotaExceededToday(true);
-          setCloudSyncStatus('quota');
-          setLastErrorDetail(
-            '[resource-exhausted] 今日 Firestore 免費額度已達上限，資料已安全保存在本機，明日配額重置後自動恢復同步。'
-          );
-        } else {
-          setCloudSyncStatus('error');
-        }
-      }
-    );
+      });
 
-    return () => unsubscribeDoc();
-  }, []);
+    return () => {
+      mounted = false;
+      supabase.removeChannel(channel);
+    };
+  }, [applyRemoteWorkspaceData]);
 
   const executeCloudWrite = useCallback(
     async (explicitPayload = null) => {
       const payload = explicitPayload || latestPayloadRef.current;
       saveLocalCache(payload);
 
-      if (quotaExceededToday && explicitPayload === null) {
-        return false;
-      }
+      const {
+        data: { session }
+      } = await supabase.auth.getSession();
+      const activeUser = session?.user || currentUser;
 
-      const activeUser = auth.currentUser || currentUser;
       const whitelistLower = ADMIN_EMAILS.map((e) =>
         e.trim().toLowerCase()
       ).filter(Boolean);
@@ -624,7 +656,7 @@ export default function App() {
 
       if (!canWriteCloud) {
         if (!activeUser) {
-          showToast('已暫存於本機；登入版主 Google 帳號後即可同步雲端');
+          showToast('已暫存於本機；請先點擊右上角「版主登入」以同步雲端');
         }
         return false;
       }
@@ -639,57 +671,49 @@ export default function App() {
       setCloudSyncStatus('saving');
 
       try {
-        await setDoc(
-          CLOUD_DOC_REF,
+        const { error } = await supabase.from(WORKSPACE_TABLE).upsert(
           {
-            store: payload.store,
-            strategies: payload.strategies,
-            feeDiscountInput: payload.feeDiscountInput,
-            taxRatePct: payload.taxRatePct,
-            includeCost: payload.includeCost,
-            mutationSeq: targetSeq,
-            updatedAt: new Date().toISOString(),
-            updatedBy: activeUser.email || activeUser.uid
+            id: WORKSPACE_ID,
+            data: {
+              store: payload.store,
+              strategies: payload.strategies,
+              feeDiscountInput: payload.feeDiscountInput,
+              taxRatePct: payload.taxRatePct,
+              includeCost: payload.includeCost,
+              mutationSeq: targetSeq
+            },
+            updated_at: new Date().toISOString(),
+            updated_by: activeUser.email || activeUser.id
           },
-          { merge: true }
+          { onConflict: 'id' }
         );
+
+        if (error) {
+          throw error;
+        }
+
         lastSyncedSeqRef.current = Math.max(lastSyncedSeqRef.current, targetSeq);
-        setQuotaExceededToday(false);
         setLastErrorDetail('');
         setCloudSyncStatus('synced');
         return true;
       } catch (err) {
-        console.error('Firestore setDoc error:', err);
+        console.error('Supabase upsert error:', err);
         const errCode = err?.code || '';
-        const isQuotaErr =
-          errCode === 'resource-exhausted' ||
-          String(err?.message || '').toLowerCase().includes('quota');
-        if (isQuotaErr) {
-          setQuotaExceededToday(true);
-          setLastErrorDetail(
-            '[resource-exhausted] 今日 Firestore 免費寫入配額已達上限（20,000次/天），資料已安全保存在本機，明日配額重置後即可恢復雲端寫入。'
-          );
-          setCloudSyncStatus('quota');
-          if (!quotaExceededToday) {
-            showToast('今日雲端寫入配額已滿，已改為本機安全保存');
-          }
-        } else {
-          const msgText = `${errCode ? `[${errCode}] ` : ''}${
-            err?.message || '寫入權限或網路異常'
-          }`;
-          setLastErrorDetail(msgText);
-          setCloudSyncStatus('error');
-          showToast(`雲端儲存失敗：${msgText}`);
-        }
+        const msgText = `${errCode ? `[${errCode}] ` : ''}${
+          err?.message || '寫入權限或資料表尚未建立'
+        }`;
+        setLastErrorDetail(msgText);
+        setCloudSyncStatus('error');
+        showToast(`雲端儲存失敗：${msgText}`);
         return false;
       } finally {
         isSavingRef.current = false;
       }
     },
-    [currentUser, quotaExceededToday, saveLocalCache, showToast]
+    [currentUser, saveLocalCache, showToast]
   );
 
-  // 排程寫入：合併 1200ms 內的連續操作為單一次寫入，節省 Firestore 每日配額
+  // 排程寫入：合併 500ms 內的連續輸入為單一次寫入
   const scheduleCloudSync = useCallback(
     (overridePatch = {}, immediate = false) => {
       const merged = {
@@ -705,20 +729,16 @@ export default function App() {
         debounceTimerRef.current = null;
       }
 
-      if (quotaExceededToday) {
-        return Promise.resolve(false);
-      }
-
       if (immediate) {
         return executeCloudWrite(merged);
       }
 
       debounceTimerRef.current = setTimeout(() => {
         executeCloudWrite(latestPayloadRef.current);
-      }, 1200);
+      }, 500);
       return Promise.resolve(true);
     },
-    [executeCloudWrite, quotaExceededToday, saveLocalCache]
+    [executeCloudWrite, saveLocalCache]
   );
 
   const handleExportLocalBackup = () => {
@@ -767,30 +787,45 @@ export default function App() {
     showToast('已鎖定群組畫面');
   };
 
-  const handleGoogleLogin = async () => {
+  const handleOpenAdminLogin = () => {
+    setAdminLoginError('');
+    setIsAdminLoginModalOpen(true);
+  };
+
+  const handleAdminPasswordLogin = async (e) => {
+    e.preventDefault();
+    setAdminLoginError('');
+    setIsLoggingIn(true);
     try {
-      const result = await signInWithPopup(auth, googleProvider);
-      const emailLower = (result.user.email || '').trim().toLowerCase();
-      const whitelistLower = ADMIN_EMAILS.map((e) =>
-        e.trim().toLowerCase()
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: adminEmailInput.trim(),
+        password: adminPasswordInput
+      });
+      if (error) {
+        setAdminLoginError(`登入失敗：${error.message}`);
+        return;
+      }
+      setIsAdminLoginModalOpen(false);
+      setAdminPasswordInput('');
+      const emailLower = (data.user?.email || '').trim().toLowerCase();
+      const whitelistLower = ADMIN_EMAILS.map((em) =>
+        em.trim().toLowerCase()
       ).filter(Boolean);
       if (whitelistLower.length > 0 && !whitelistLower.includes(emailLower)) {
-        showToast(
-          `此帳號 (${result.user.email}) 非授權版主，僅可唯讀檢視`
-        );
+        showToast(`此帳號 (${data.user?.email}) 非授權版主，僅可唯讀檢視`);
       } else {
-        showToast(`已登入版主帳號：${result.user.email || 'Google 帳號'}`);
+        showToast(`已登入版主帳號：${data.user?.email}`);
       }
     } catch (err) {
-      console.error('Google sign-in failed:', err);
-      const codeText = err?.code ? `[${err.code}] ` : '';
-      showToast(`Google 登入失敗：${codeText}${err?.message || '請檢查 Firebase 設定'}`);
+      setAdminLoginError(`登入異常：${err?.message || '請稍後再試'}`);
+    } finally {
+      setIsLoggingIn(false);
     }
   };
 
-  const handleGoogleLogout = async () => {
+  const handleAdminLogout = async () => {
     try {
-      await signOut(auth);
+      await supabase.auth.signOut();
       showToast('已登出版主帳號，切換為群友唯讀模式');
     } catch (err) {
       console.error('Sign-out failed:', err);
@@ -889,7 +924,7 @@ export default function App() {
   const updateDayData = useCallback(
     (updater, successToast = '', immediate = true) => {
       if (!isAdminMode) {
-        showToast('目前非版主編輯模式，請先登入版主 Google 帳號');
+        showToast('目前非版主編輯模式，請先登入版主帳號');
         return;
       }
       const prevStore = latestPayloadRef.current.store;
@@ -902,8 +937,8 @@ export default function App() {
         [selectedDate]: updater(existing)
       };
       setStore(nextStore);
-      scheduleCloudSync({ store: nextStore }, immediate).then(() => {
-        if (successToast) {
+      scheduleCloudSync({ store: nextStore }, immediate).then((ok) => {
+        if (ok && successToast) {
           showToast(successToast);
         }
       });
@@ -1219,7 +1254,7 @@ export default function App() {
         ...day,
         items: day.items.filter((i) => i.id !== id)
       }),
-      '已移除該檔標的',
+      '已移除該檔標的並同步至雲端',
       true
     );
   };
@@ -1245,7 +1280,7 @@ export default function App() {
           ...day,
           items: day.items.map((i) => (i.id === calculated.id ? calculated : i))
         }),
-        `已更新 ${calculated.code} ${calculated.name}`,
+        `已更新 ${calculated.code} ${calculated.name} 並同步`,
         true
       );
     } else {
@@ -1260,7 +1295,7 @@ export default function App() {
             }
           ]
         }),
-        `已新增 ${calculated.code} ${calculated.name}`,
+        `已新增 ${calculated.code} ${calculated.name} 並同步`,
         true
       );
     }
@@ -1385,14 +1420,27 @@ export default function App() {
             <span>版主直接登入：</span>
             <button
               type="button"
-              onClick={handleGoogleLogin}
+              onClick={handleOpenAdminLogin}
               className="flex items-center gap-1 text-amber-300 hover:text-amber-200 font-semibold"
             >
               <LogIn className="w-3.5 h-3.5" />
-              <span>版主 Google 登入</span>
+              <span>版主管理登入</span>
             </button>
           </div>
         </div>
+
+        {isAdminLoginModalOpen && (
+          <AdminLoginModal
+            email={adminEmailInput}
+            password={adminPasswordInput}
+            error={adminLoginError}
+            isLoggingIn={isLoggingIn}
+            onEmailChange={setAdminEmailInput}
+            onPasswordChange={setAdminPasswordInput}
+            onSubmit={handleAdminPasswordLogin}
+            onClose={() => setIsAdminLoginModalOpen(false)}
+          />
+        )}
       </div>
     );
   }
@@ -1408,7 +1456,7 @@ export default function App() {
 
       {lastErrorDetail && isAuthorizedAdmin && (
         <div className="bg-rose-950/90 border-b border-rose-700/70 text-rose-200 px-4 py-2 text-xs font-mono flex items-center justify-between gap-2">
-          <span>{lastErrorDetail}</span>
+          <span>Supabase 同步異常：{lastErrorDetail}</span>
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
@@ -1418,15 +1466,13 @@ export default function App() {
               <Download className="w-3.5 h-3.5" />
               下載本機備份
             </button>
-            {!quotaExceededToday && (
-              <button
-                type="button"
-                onClick={() => executeCloudWrite(latestPayloadRef.current)}
-                className="px-2.5 py-1 rounded bg-rose-500/30 hover:bg-rose-500/40 text-white font-sans font-bold"
-              >
-                重試同步
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => executeCloudWrite(latestPayloadRef.current)}
+              className="px-2.5 py-1 rounded bg-rose-500/30 hover:bg-rose-500/40 text-white font-sans font-bold"
+            >
+              重試同步
+            </button>
           </div>
         </div>
       )}
@@ -1566,7 +1612,7 @@ export default function App() {
                 )}
                 <button
                   type="button"
-                  onClick={handleGoogleLogout}
+                  onClick={handleAdminLogout}
                   title={`已登入：${currentUser.email || ''}`}
                   className="flex items-center gap-1 px-2.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-slate-300 transition"
                 >
@@ -1577,12 +1623,12 @@ export default function App() {
             ) : (
               <button
                 type="button"
-                onClick={handleGoogleLogin}
-                title="版主登入 Google 帳號後即可新增、修改與結算"
+                onClick={handleOpenAdminLogin}
+                title="版主登入帳號後即可新增、修改與結算"
                 className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 text-xs font-bold transition"
               >
                 <LogIn className="w-3.5 h-3.5" />
-                <span>版主 Google 登入</span>
+                <span>版主管理登入</span>
               </button>
             )}
 
@@ -1599,14 +1645,12 @@ export default function App() {
             <div
               title={
                 cloudSyncStatus === 'synced'
-                  ? '已連線 Firestore，群組畫面即時同步中'
-                  : cloudSyncStatus === 'quota'
-                  ? '今日 Firestore 免費寫入配額已滿，已先安全存於本機'
+                  ? '已連線 Supabase（不限每日讀寫次數），群組畫面即時同步中'
                   : cloudSyncStatus === 'saving'
-                  ? '正在儲存至雲端...'
+                  ? '正在儲存至 Supabase 雲端...'
                   : cloudSyncStatus === 'error'
-                  ? '雲端連線異常，請檢查 Firestore 規則'
-                  : '正在連接雲端資料庫...'
+                  ? 'Supabase 連線異常，請確認已執行建表 SQL'
+                  : '正在連接 Supabase 雲端資料庫...'
               }
               className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-[11px] font-mono"
             >
@@ -1614,8 +1658,6 @@ export default function App() {
                 className={`w-3.5 h-3.5 ${
                   cloudSyncStatus === 'synced'
                     ? 'text-emerald-400'
-                    : cloudSyncStatus === 'quota'
-                    ? 'text-amber-400'
                     : cloudSyncStatus === 'error'
                     ? 'text-rose-400'
                     : 'text-amber-400 animate-pulse'
@@ -1625,17 +1667,13 @@ export default function App() {
                 className={
                   cloudSyncStatus === 'synced'
                     ? 'text-emerald-300'
-                    : cloudSyncStatus === 'quota'
-                    ? 'text-amber-300'
                     : cloudSyncStatus === 'error'
                     ? 'text-rose-300'
                     : 'text-slate-400'
                 }
               >
                 {cloudSyncStatus === 'synced'
-                  ? '即時同步'
-                  : cloudSyncStatus === 'quota'
-                  ? '本機保存'
+                  ? 'Supabase同步'
                   : cloudSyncStatus === 'saving'
                   ? '儲存中'
                   : cloudSyncStatus === 'error'
@@ -3065,6 +3103,20 @@ export default function App() {
         />
       )}
 
+      {/* Modal 5: 版主管理登入視窗 */}
+      {isAdminLoginModalOpen && (
+        <AdminLoginModal
+          email={adminEmailInput}
+          password={adminPasswordInput}
+          error={adminLoginError}
+          isLoggingIn={isLoggingIn}
+          onEmailChange={setAdminEmailInput}
+          onPasswordChange={setAdminPasswordInput}
+          onSubmit={handleAdminPasswordLogin}
+          onClose={() => setIsAdminLoginModalOpen(false)}
+        />
+      )}
+
       {/* Modal 2: 貼上 LINE 劇本一鍵解析匯入 */}
       {isPasteModalOpen && isAdminMode && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
@@ -3118,6 +3170,85 @@ export default function App() {
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+function AdminLoginModal({
+  email,
+  password,
+  error,
+  isLoggingIn,
+  onEmailChange,
+  onPasswordChange,
+  onSubmit,
+  onClose
+}) {
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+      <form
+        onSubmit={onSubmit}
+        className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-5 sm:p-6 shadow-2xl space-y-4"
+      >
+        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+          <div className="flex items-center gap-2">
+            <Lock className="w-5 h-5 text-amber-400" />
+            <h2 className="text-base sm:text-lg font-bold text-white">
+              版主管理登入（Supabase 雲端同步）
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="space-y-3">
+          <div>
+            <label className="block text-xs text-slate-400 mb-1">版主信箱</label>
+            <input
+              required
+              type="email"
+              value={email}
+              onChange={(e) => onEmailChange(e.target.value)}
+              placeholder="a0976246520@gmail.com"
+              className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500"
+            />
+          </div>
+          <div>
+            <label className="block text-xs text-slate-400 mb-1">版主登入密碼</label>
+            <input
+              required
+              type="password"
+              value={password}
+              onChange={(e) => onPasswordChange(e.target.value)}
+              placeholder="請輸入您在 Supabase 建立的版主密碼"
+              className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500"
+            />
+          </div>
+          {error && <p className="text-xs text-rose-400">{error}</p>}
+        </div>
+
+        <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-medium hover:bg-slate-700"
+          >
+            取消
+          </button>
+          <button
+            type="submit"
+            disabled={isLoggingIn}
+            className="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 text-xs font-bold shadow-lg shadow-amber-500/20"
+          >
+            {isLoggingIn ? '登入中...' : '確認登入'}
+          </button>
+        </div>
+      </form>
     </div>
   );
 }
