@@ -1,7 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-  TrendingUp,
-  TrendingDown,
   Plus,
   Calendar,
   Copy,
@@ -51,18 +49,11 @@ import {
   onSnapshot
 } from 'firebase/firestore';
 
-// =========================================================================
-// 群組與版主權限設定區 (請依您的需求修改)
-// 1. ADMIN_EMAILS: 允許編輯資料的版主 Google 信箱清單 (全小寫)。留空 [] 則任何已登入 Google 者皆可編輯。
-// 2. GROUP_PASSCODE: 群組查看暗號。設為 '' (空字串) 代表不啟用暗號，群友點開可直接看；
-//    設為例如 '8888' 則群友需輸入暗號才能查看；群組人員異動時改暗號並更新即可踢除舊人。
-// =========================================================================
 const ADMIN_EMAILS = [
   'a0976246520@gmail.com'
 ];
 const GROUP_PASSCODE = '8888';
 
-// 您的 Firebase 專案設定 (taiwan-stock-targets)
 const firebaseConfig = {
   apiKey: 'AIzaSyAxfYMNvOxnaDripjQH3WmdcGb_F1bQDK8',
   authDomain: 'taiwan-stock-targets.firebaseapp.com',
@@ -73,16 +64,12 @@ const firebaseConfig = {
   measurementId: 'G-8W3EP03R0S'
 };
 
-// 初始化 Firebase 服務 (外層單例初始化)
 const firebaseApp = initializeApp(firebaseConfig);
 const auth = getAuth(firebaseApp);
 const db = getFirestore(firebaseApp);
 const googleProvider = new GoogleAuthProvider();
-
-// 雲端同步文件路徑 (集中在單一文件降低讀寫次數並維持即時同步)
 const CLOUD_DOC_REF = doc(db, 'daytrade_tracker', 'shared_workspace');
 
-// 預設 5 大核心策略分類 (可於介面自由新增或刪除策略並儲存)
 const DEFAULT_STRATEGIES = [
   '開高壓力回落(空)',
   '回測壓力位不過(空)',
@@ -91,7 +78,6 @@ const DEFAULT_STRATEGIES = [
   '低開支撐轉壓(空)'
 ];
 
-// 將劇本說明文字拆分為多行 (讓【劇本1】、【劇本2】自動上下垂直排列)
 const splitScriptLines = (noteText) => {
   if (!noteText) return [];
   const normalized = String(noteText)
@@ -104,12 +90,10 @@ const splitScriptLines = (noteText) => {
     .filter(Boolean);
 };
 
-// 將外部圖床 / TradingView / Google Drive 連結轉換為可直接預覽的圖片網址
 const resolveChartPreviewUrl = (rawUrl) => {
   const url = String(rawUrl || '').trim();
   if (!url) return { type: 'NONE', src: '', original: '' };
 
-  // Google Drive 分享連結轉換 (/file/d/FILE_ID/view -> lh3.googleusercontent.com/d/FILE_ID)
   const driveFileMatch = url.match(/drive\.google\.com\/file\/d\/([^/]+)/);
   if (driveFileMatch && driveFileMatch[1]) {
     return {
@@ -127,7 +111,6 @@ const resolveChartPreviewUrl = (rawUrl) => {
     };
   }
 
-  // TradingView Snapshot 分享頁面連結 (https://www.tradingview.com/x/XXXX/)
   const tvSnapMatch = url.match(/^https?:\/\/(?:www\.)?tradingview\.com\/x\/([a-zA-Z0-9]+)\/?$/);
   if (tvSnapMatch && tvSnapMatch[1]) {
     const id = tvSnapMatch[1];
@@ -145,7 +128,6 @@ const resolveChartPreviewUrl = (rawUrl) => {
   };
 };
 
-// 取得日期字串 YYYY-MM-DD
 const formatDateOffset = (offsetDays = 0) => {
   const d = new Date();
   d.setDate(d.getDate() + offsetDays);
@@ -154,7 +136,6 @@ const formatDateOffset = (offsetDays = 0) => {
   ).padStart(2, '0')}`;
 };
 
-// 空白初始資料結構 (不留預設範本，供使用者自由新增或貼上規劃標的)
 const getEmptyInitialData = (todayStr) => ({
   [todayStr]: {
     date: todayStr,
@@ -162,19 +143,17 @@ const getEmptyInitialData = (todayStr) => ({
   }
 });
 
-// 台股價格跳動單位 (Tick Size) 輔助四捨五入
 const roundToTwTick = (price) => {
   if (!price || isNaN(price)) return 0;
   const p = Number(price);
   if (p < 10) return Math.round(p * 100) / 100;
-  if (p < 50) return Math.round(p * 20) / 20; // 0.05
-  if (p < 100) return Math.round(p * 10) / 10; // 0.1
-  if (p < 500) return Math.round(p * 2) / 2; // 0.5
-  if (p < 1000) return Math.round(p); // 1
-  return Math.round(p / 5) * 5; // 5
+  if (p < 50) return Math.round(p * 20) / 20;
+  if (p < 100) return Math.round(p * 10) / 10;
+  if (p < 500) return Math.round(p * 2) / 2;
+  if (p < 1000) return Math.round(p);
+  return Math.round(p / 5) * 5;
 };
 
-// 計算停損/停利價格與百分比
 const recalculateRiskLevels = (item) => {
   const entry = parseFloat(item.entryPrice) || 0;
   const isShort = item.direction === 'SHORT';
@@ -218,10 +197,9 @@ const recalculateRiskLevels = (item) => {
   };
 };
 
-// 計算單一標的的淨損益 % 與實際金額 (依據個別股價 × 張數 × 1000股，含手續費折數與當沖證交稅)
 const getItemSettlement = (item, costConfig) => {
   const entry = parseFloat(item.entryPrice) || 0;
-  const lots = Math.max(0.001, parseFloat(item.lots) || 1); // 預設 1 張 (1000 股)，支援零股小數如 0.5 張
+  const lots = Math.max(0.001, parseFloat(item.lots) || 1);
   const shares = Math.round(lots * 1000);
   const positionValueNtd = Math.round(entry * shares);
 
@@ -238,7 +216,6 @@ const getItemSettlement = (item, costConfig) => {
     };
   }
 
-  // 決定出場成交價：若有填實際出場價則優先使用，否則依勝/敗採用停利價或停損價
   const actual = parseFloat(item.actualExitPrice);
   const exitPrice =
     !isNaN(actual) && actual > 0
@@ -247,14 +224,14 @@ const getItemSettlement = (item, costConfig) => {
       ? parseFloat(item.tpPrice) || entry
       : parseFloat(item.slPrice) || entry;
 
-  // 價差毛損益 (台幣元)
   const rawPriceDiff =
     item.direction === 'SHORT' ? entry - exitPrice : exitPrice - entry;
   const grossNtd = rawPriceDiff * shares;
   const grossPct =
-    positionValueNtd > 0 ? Math.round((grossNtd / positionValueNtd) * 10000) / 100 : 0;
+    positionValueNtd > 0
+      ? Math.round((grossNtd / positionValueNtd) * 10000) / 100
+      : 0;
 
-  // 台股交易成本計算：進場與出場各收一次手續費(0.1425% × 折數)，賣出收一次證交稅
   const feeRate = costConfig.includeCost
     ? 0.001425 * (costConfig.feeDiscount / 10)
     : 0;
@@ -270,9 +247,13 @@ const getItemSettlement = (item, costConfig) => {
   const costNtd = entryFee + exitFee + taxNtd;
   const netNtd = Math.round(grossNtd - costNtd);
   const netPct =
-    positionValueNtd > 0 ? Math.round((netNtd / positionValueNtd) * 10000) / 100 : 0;
+    positionValueNtd > 0
+      ? Math.round((netNtd / positionValueNtd) * 10000) / 100
+      : 0;
   const costPct =
-    positionValueNtd > 0 ? Math.round((costNtd / positionValueNtd) * 10000) / 100 : 0;
+    positionValueNtd > 0
+      ? Math.round((costNtd / positionValueNtd) * 10000) / 100
+      : 0;
 
   return {
     shares,
@@ -286,7 +267,6 @@ const getItemSettlement = (item, costConfig) => {
   };
 };
 
-// 解析 LINE 筆記文字的智慧解析器 (同時支援有斜線「124 / 114 104.5」與無斜線「1802 台玻 65.7 63-63.4 59.2」格式)
 const parseLineWatchlistText = (rawText) => {
   const lines = rawText
     .split('\n')
@@ -295,7 +275,6 @@ const parseLineWatchlistText = (rawText) => {
 
   const parsedItems = [];
   let currentItem = null;
-
   const stockStartRegex = /^(\d{4,6})\s+([^\d\s/]+)\s+(.+)$/;
 
   lines.forEach((line) => {
@@ -337,6 +316,7 @@ const parseLineWatchlistText = (rawText) => {
         support: supPart,
         strategy: '低開支撐轉壓(空)',
         note: '',
+        chartUrl: '',
         entryPrice: defaultEntry,
         lots: 1,
         slMode: 'PERCENT',
@@ -351,7 +331,9 @@ const parseLineWatchlistText = (rawText) => {
     } else if (currentItem) {
       currentItem.note = currentItem.note ? `${currentItem.note}\n${line}` : line;
 
-      const scriptEntryMatch = line.match(/(?:低開|回踩|回測|突破|開高)\s*(\d+(?:\.\d+)?)/);
+      const scriptEntryMatch = line.match(
+        /(?:低開|回踩|回測|突破|開高)\s*(\d+(?:\.\d+)?)/
+      );
       if (scriptEntryMatch && !currentItem.entryPrice) {
         currentItem.entryPrice = parseFloat(scriptEntryMatch[1]);
       }
@@ -359,10 +341,16 @@ const parseLineWatchlistText = (rawText) => {
       if (line.includes('開高') && (line.includes('回落') || line.includes('不過'))) {
         currentItem.direction = 'SHORT';
         currentItem.strategy = '開高壓力回落(空)';
-      } else if (line.includes('壓力') && (line.includes('不過') || line.includes('上不來'))) {
+      } else if (
+        line.includes('壓力') &&
+        (line.includes('不過') || line.includes('上不來'))
+      ) {
         currentItem.direction = 'SHORT';
         currentItem.strategy = '回測壓力位不過(空)';
-      } else if (line.includes('突破') && (line.includes('轉撐') || line.includes('回踩'))) {
+      } else if (
+        line.includes('突破') &&
+        (line.includes('轉撐') || line.includes('回踩'))
+      ) {
         currentItem.direction = 'LONG';
         currentItem.strategy = '突破壓力回踩轉撐(多)';
       } else if (line.includes('有撐') || line.includes('不破')) {
@@ -385,7 +373,6 @@ const parseLineWatchlistText = (rawText) => {
 export default function App() {
   const todayStr = useMemo(() => formatDateOffset(0), []);
 
-  // 主資料儲存 (各日期的標的清單，預設空白不留範本)
   const [store, setStore] = useState(() => {
     try {
       const saved = localStorage.getItem('tw_daytrade_tracker_final_v1');
@@ -399,7 +386,6 @@ export default function App() {
     return getEmptyInitialData(todayStr);
   });
 
-  // 策略分類清單 (預設 5 大類，支援自由新增與刪除並持久化)
   const [strategies, setStrategies] = useState(() => {
     try {
       const savedStrats = localStorage.getItem('tw_daytrade_strategies_final_v1');
@@ -413,7 +399,6 @@ export default function App() {
     return DEFAULT_STRATEGIES;
   });
 
-  // 交易成本設定：預設手續費 2 折 ('2') ＋ 當沖證交稅折半 (0.15%) ＋ 預設啟用計入成本
   const [feeDiscountInput, setFeeDiscountInput] = useState(() => {
     try {
       const savedFee = localStorage.getItem('tw_daytrade_fee_discount_v3');
@@ -436,7 +421,6 @@ export default function App() {
 
   const [includeCost, setIncludeCost] = useState(true);
 
-  // 群組暗號解鎖狀態 (綁定目前 GROUP_PASSCODE，若你修改暗號，舊裝置會自動要求重新輸入)
   const [unlockedCode, setUnlockedCode] = useState(() => {
     if (!GROUP_PASSCODE) return '';
     try {
@@ -448,35 +432,30 @@ export default function App() {
   const [passcodeInput, setPasscodeInput] = useState('');
   const [passcodeError, setPasscodeError] = useState('');
 
-  // Firebase 登入狀態與雲端同步狀態
   const [currentUser, setCurrentUser] = useState(null);
-  const [cloudSyncStatus, setCloudSyncStatus] = useState('connecting'); // 'connecting' | 'synced' | 'error'
-  const [hasLoadedCloudOnce, setHasLoadedCloudOnce] = useState(false);
+  const [cloudSyncStatus, setCloudSyncStatus] = useState('connecting');
   const [isApplyingCloudSnapshot, setIsApplyingCloudSnapshot] = useState(false);
+  const [dirtyCounter, setDirtyCounter] = useState(0);
 
-  // 兩大主分頁：'WATCHLIST' (每日標的清單) | 'STATS' (績效表統計)
   const [activeTab, setActiveTab] = useState('WATCHLIST');
-
-  // 標的清單內的三種檢視模式：'ALL' (全顯示) | 'PNL' (盈虧顯示) | 'LEVELS' (撐壓顯示)
   const [viewMode, setViewMode] = useState('ALL');
 
-  // 判斷是否為授權版主帳號 (若 ADMIN_EMAILS 為空則任何登入 Google 者皆可編輯)
   const isAuthorizedAdmin = useMemo(() => {
     if (!currentUser) return false;
-    const normalizedWhitelist = ADMIN_EMAILS.map((e) => e.trim().toLowerCase()).filter(Boolean);
+    const normalizedWhitelist = ADMIN_EMAILS.map((e) =>
+      e.trim().toLowerCase()
+    ).filter(Boolean);
     if (normalizedWhitelist.length === 0) return true;
     const userEmail = (currentUser.email || '').trim().toLowerCase();
     return normalizedWhitelist.includes(userEmail);
   }, [currentUser]);
 
-  // 群組暗號是否已通過 (若 GROUP_PASSCODE 為空則免暗號)
   const isGroupUnlocked = useMemo(() => {
     if (!GROUP_PASSCODE) return true;
     if (isAuthorizedAdmin) return true;
     return unlockedCode === GROUP_PASSCODE;
   }, [unlockedCode, isAuthorizedAdmin]);
 
-  // 版主編輯模式 vs 群友唯讀預覽模式
   const [manualReadOnlyPreview, setManualReadOnlyPreview] = useState(false);
   const isAdminMode = isAuthorizedAdmin && !manualReadOnlyPreview;
 
@@ -487,7 +466,7 @@ export default function App() {
 
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [strategyFilter, setStrategyFilter] = useState('ALL');
-  const [statsScope, setStatsScope] = useState('ALL_TIME'); // 'DAY' | 'ALL_TIME' | 'RANGE'
+  const [statsScope, setStatsScope] = useState('ALL_TIME');
   const [rangeStartDate, setRangeStartDate] = useState(todayStr);
   const [rangeEndDate, setRangeEndDate] = useState(todayStr);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -498,7 +477,10 @@ export default function App() {
   const [pasteText, setPasteText] = useState('');
   const [toastMsg, setToastMsg] = useState(null);
 
-  // 監聽 Firebase Auth 登入狀態
+  const markUserMutation = () => {
+    setDirtyCounter((c) => c + 1);
+  };
+
   useEffect(() => {
     const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
       setCurrentUser(user);
@@ -509,13 +491,12 @@ export default function App() {
     return () => unsubscribeAuth();
   }, []);
 
-  // 監聽 Firestore 雲端資料即時變更
+  // 監聽 Firestore 雲端資料即時變更（群友端與版主端都會收到）
   useEffect(() => {
     const unsubscribeDoc = onSnapshot(
       CLOUD_DOC_REF,
       (snapshot) => {
         setCloudSyncStatus('synced');
-        setHasLoadedCloudOnce(true);
         if (!snapshot.exists()) return;
         const cloudData = snapshot.data();
         setIsApplyingCloudSnapshot(true);
@@ -523,12 +504,18 @@ export default function App() {
         if (cloudData.store && typeof cloudData.store === 'object') {
           setStore(cloudData.store);
           try {
-            localStorage.setItem('tw_daytrade_tracker_final_v1', JSON.stringify(cloudData.store));
+            localStorage.setItem(
+              'tw_daytrade_tracker_final_v1',
+              JSON.stringify(cloudData.store)
+            );
           } catch (e) {
-            console.error('Failed to cache cloud store', e);
+            console.error(e);
           }
         }
-        if (Array.isArray(cloudData.strategies) && cloudData.strategies.length > 0) {
+        if (
+          Array.isArray(cloudData.strategies) &&
+          cloudData.strategies.length > 0
+        ) {
           setStrategies(cloudData.strategies);
         }
         if (typeof cloudData.feeDiscountInput === 'string') {
@@ -552,20 +539,31 @@ export default function App() {
     return () => unsubscribeDoc();
   }, []);
 
-  // 僅授權版主更新資料時，才同步寫入 Firestore 與 localStorage
+  // 僅當版主實際操作修改時，才寫入 Firestore
   useEffect(() => {
     if (!isAuthorizedAdmin) return;
     try {
       localStorage.setItem('tw_daytrade_tracker_final_v1', JSON.stringify(store));
+      localStorage.setItem(
+        'tw_daytrade_strategies_final_v1',
+        JSON.stringify(strategies)
+      );
+      localStorage.setItem('tw_daytrade_fee_discount_v3', feeDiscountInput);
+      localStorage.setItem('tw_daytrade_tax_rate_v3', String(taxRatePct));
     } catch (e) {
-      console.error('Failed to save store', e);
+      console.error('Failed to save localStorage', e);
     }
 
-    if (!currentUser || !hasLoadedCloudOnce || isApplyingCloudSnapshot) return;
+    if (!currentUser || dirtyCounter === 0 || isApplyingCloudSnapshot) return;
+
     setDoc(
       CLOUD_DOC_REF,
       {
         store,
+        strategies,
+        feeDiscountInput,
+        taxRatePct,
+        includeCost,
         updatedAt: new Date().toISOString(),
         updatedBy: currentUser.email || currentUser.uid
       },
@@ -575,59 +573,27 @@ export default function App() {
         setCloudSyncStatus('synced');
       })
       .catch((err) => {
-        console.error('Failed to sync store to Firestore:', err);
+        console.error('Failed to sync to Firestore:', err);
         setCloudSyncStatus('error');
-        showToast('雲端同步失敗，請確認已登入版主 Google 帳號');
+        showToast('雲端寫入失敗，請確認 Firestore 規則與登入狀態');
       });
-  }, [store, currentUser, isAuthorizedAdmin, hasLoadedCloudOnce, isApplyingCloudSnapshot]);
-
-  useEffect(() => {
-    if (!isAuthorizedAdmin) return;
-    try {
-      localStorage.setItem('tw_daytrade_strategies_final_v1', JSON.stringify(strategies));
-    } catch (e) {
-      console.error('Failed to save strategies', e);
-    }
-
-    if (!currentUser || !hasLoadedCloudOnce || isApplyingCloudSnapshot) return;
-    setDoc(
-      CLOUD_DOC_REF,
-      {
-        strategies,
-        updatedAt: new Date().toISOString()
-      },
-      { merge: true }
-    ).catch((err) => console.error('Failed to sync strategies:', err));
-  }, [strategies, currentUser, isAuthorizedAdmin, hasLoadedCloudOnce, isApplyingCloudSnapshot]);
-
-  useEffect(() => {
-    if (!isAuthorizedAdmin) return;
-    try {
-      localStorage.setItem('tw_daytrade_fee_discount_v3', feeDiscountInput);
-      localStorage.setItem('tw_daytrade_tax_rate_v3', String(taxRatePct));
-    } catch (e) {
-      console.error('Failed to save fee/tax config', e);
-    }
-
-    if (!currentUser || !hasLoadedCloudOnce || isApplyingCloudSnapshot) return;
-    setDoc(
-      CLOUD_DOC_REF,
-      {
-        feeDiscountInput,
-        taxRatePct,
-        includeCost,
-        updatedAt: new Date().toISOString()
-      },
-      { merge: true }
-    ).catch((err) => console.error('Failed to sync cost config:', err));
-  }, [feeDiscountInput, taxRatePct, includeCost, currentUser, isAuthorizedAdmin, hasLoadedCloudOnce, isApplyingCloudSnapshot]);
+  }, [
+    dirtyCounter,
+    store,
+    strategies,
+    feeDiscountInput,
+    taxRatePct,
+    includeCost,
+    currentUser,
+    isAuthorizedAdmin,
+    isApplyingCloudSnapshot
+  ]);
 
   const showToast = (msg) => {
     setToastMsg(msg);
     setTimeout(() => setToastMsg(null), 3200);
   };
 
-  // 驗證群組暗號
   const handleUnlockPasscode = (e) => {
     e.preventDefault();
     if (passcodeInput.trim() === GROUP_PASSCODE) {
@@ -638,13 +604,12 @@ export default function App() {
       } catch (err) {
         console.error(err);
       }
-      showToast('群組暗號驗證成功，已進入當沖規劃表');
+      showToast('群組暗號驗證成功');
     } else {
       setPasscodeError('群組暗號錯誤，請向群組版主索取最新暗號');
     }
   };
 
-  // 群友重新鎖定暗號
   const handleLockPasscode = () => {
     setUnlockedCode('');
     setPasscodeInput('');
@@ -656,14 +621,17 @@ export default function App() {
     showToast('已鎖定群組畫面');
   };
 
-  // Google 帳號登入 / 登出
   const handleGoogleLogin = async () => {
     try {
       const result = await signInWithPopup(auth, googleProvider);
       const emailLower = (result.user.email || '').trim().toLowerCase();
-      const whitelistLower = ADMIN_EMAILS.map((e) => e.trim().toLowerCase()).filter(Boolean);
+      const whitelistLower = ADMIN_EMAILS.map((e) =>
+        e.trim().toLowerCase()
+      ).filter(Boolean);
       if (whitelistLower.length > 0 && !whitelistLower.includes(emailLower)) {
-        showToast(`此帳號 (${result.user.email}) 非授權版主，僅可唯讀檢視`);
+        showToast(
+          `此帳號 (${result.user.email}) 非授權版主，僅可唯讀檢視`
+        );
       } else {
         showToast(`已登入版主帳號：${result.user.email || 'Google 帳號'}`);
       }
@@ -682,7 +650,6 @@ export default function App() {
     }
   };
 
-  // 新增自訂策略分類
   const handleAddStrategyOption = (newStratName) => {
     if (!isAdminMode) return false;
     const trimmed = String(newStratName || '').trim();
@@ -692,11 +659,11 @@ export default function App() {
       return true;
     }
     setStrategies((prev) => [...prev, trimmed]);
+    markUserMutation();
     showToast(`已新增策略分類：「${trimmed}」`);
     return true;
   };
 
-  // 刪除策略分類
   const handleDeleteStrategyOption = (targetStrat) => {
     if (!isAdminMode) return;
     if (strategies.length <= 1) {
@@ -707,28 +674,31 @@ export default function App() {
     if (strategyFilter === targetStrat) {
       setStrategyFilter('ALL');
     }
+    markUserMutation();
     showToast(`已刪除策略：「${targetStrat}」`);
   };
 
-  // 還原預設 5 大策略分類
   const handleResetDefaultStrategies = () => {
     if (!isAdminMode) return;
     setStrategies(DEFAULT_STRATEGIES);
     setStrategyFilter('ALL');
+    markUserMutation();
     showToast('已還原預設 5 大策略分類');
   };
 
-  // 安全轉換手續費折數 (預設 2 折 -> 2)
   const costConfig = useMemo(() => {
     const num = parseFloat(String(feeDiscountInput).replace(/[^\d.]/g, ''));
     const validDiscount = isNaN(num) || num < 0 ? 0 : num;
-    const roundTripFeePct = includeCost ? 0.1425 * (validDiscount / 10) * 2 : 0;
+    const roundTripFeePct = includeCost
+      ? 0.1425 * (validDiscount / 10) * 2
+      : 0;
     const effectiveTaxPct = includeCost ? taxRatePct : 0;
     return {
       includeCost,
       feeDiscount: validDiscount,
       taxRatePct: effectiveTaxPct,
-      totalCostPct: Math.round((roundTripFeePct + effectiveTaxPct) * 10000) / 10000
+      totalCostPct:
+        Math.round((roundTripFeePct + effectiveTaxPct) * 10000) / 10000
     };
   }, [feeDiscountInput, taxRatePct, includeCost]);
 
@@ -737,6 +707,7 @@ export default function App() {
     const raw = e.target.value;
     if (raw === '' || /^\d*\.?\d*$/.test(raw)) {
       setFeeDiscountInput(raw);
+      markUserMutation();
     }
   };
 
@@ -744,10 +715,12 @@ export default function App() {
     if (!isAdminMode) return;
     if (feeDiscountInput.trim() === '') {
       setFeeDiscountInput('2');
+      markUserMutation();
       return;
     }
     const num = parseFloat(feeDiscountInput);
     setFeeDiscountInput(!isNaN(num) ? String(num) : '2');
+    markUserMutation();
   };
 
   const currentDayData = useMemo(() => {
@@ -776,6 +749,7 @@ export default function App() {
         [selectedDate]: updater(existing)
       };
     });
+    markUserMutation();
   };
 
   const handleDateChange = (newDate) => {
@@ -789,6 +763,7 @@ export default function App() {
           items: []
         }
       }));
+      markUserMutation();
     }
   };
 
@@ -812,7 +787,9 @@ export default function App() {
       ...day,
       items: [...day.items, ...cloned]
     }));
-    showToast(`已從 ${sourceDate} 複製 ${cloned.length} 檔標的（狀態已重設為待驗證）`);
+    showToast(
+      `已從 ${sourceDate} 複製 ${cloned.length} 檔標的（狀態已重設為待驗證）`
+    );
   };
 
   const handleResetDemo = () => {
@@ -820,10 +797,10 @@ export default function App() {
     const emptyData = getEmptyInitialData(todayStr);
     setStore(emptyData);
     setSelectedDate(todayStr);
+    markUserMutation();
     showToast('已清空所有標的資料，可開始新增每日規劃');
   };
 
-  // 當日 KPI 統計
   const dayStats = useMemo(() => {
     const items = currentDayData.items;
     const totalCount = items.length;
@@ -833,7 +810,9 @@ export default function App() {
     const pendingItems = items.filter((i) => i.status === 'PENDING');
     const executedCount = winItems.length + lossItems.length;
     const winRate =
-      executedCount > 0 ? Math.round((winItems.length / executedCount) * 1000) / 10 : 0;
+      executedCount > 0
+        ? Math.round((winItems.length / executedCount) * 1000) / 10
+        : 0;
 
     let totalExecutedCapital = 0;
     let estimatedNtd = 0;
@@ -864,7 +843,6 @@ export default function App() {
     };
   }, [currentDayData.items, costConfig]);
 
-  // 績效表統計分頁專用的全期 / 單日 / 自訂區間聚合統計
   const comprehensiveStats = useMemo(() => {
     const sortedAllDates = Object.keys(store).sort().reverse();
     let targetDates = sortedAllDates;
@@ -872,8 +850,14 @@ export default function App() {
     if (statsScope === 'DAY') {
       targetDates = [selectedDate];
     } else if (statsScope === 'RANGE') {
-      const start = rangeStartDate && rangeEndDate && rangeStartDate > rangeEndDate ? rangeEndDate : rangeStartDate;
-      const end = rangeStartDate && rangeEndDate && rangeStartDate > rangeEndDate ? rangeStartDate : rangeEndDate;
+      const start =
+        rangeStartDate && rangeEndDate && rangeStartDate > rangeEndDate
+          ? rangeEndDate
+          : rangeStartDate;
+      const end =
+        rangeStartDate && rangeEndDate && rangeStartDate > rangeEndDate
+          ? rangeStartDate
+          : rangeEndDate;
       targetDates = sortedAllDates.filter((dateKey) => {
         if (start && dateKey < start) return false;
         if (end && dateKey > end) return false;
@@ -907,9 +891,12 @@ export default function App() {
       });
 
       const dayPct =
-        dayCapital > 0 ? Math.round((dayNtd / dayCapital) * 10000) / 100 : 0;
+        dayCapital > 0
+          ? Math.round((dayNtd / dayCapital) * 10000) / 100
+          : 0;
       const dayExec = dayWin + dayLoss;
-      const dayWinRate = dayExec > 0 ? Math.round((dayWin / dayExec) * 1000) / 10 : 0;
+      const dayWinRate =
+        dayExec > 0 ? Math.round((dayWin / dayExec) * 1000) / 10 : 0;
 
       if (dayItems.length > 0) {
         dailyBreakdown.push({
@@ -956,7 +943,9 @@ export default function App() {
     const strategyBreakdown = Object.values(strategyMap).map((s) => {
       const exec = s.win + s.loss;
       const netPct =
-        s.capitalNtd > 0 ? Math.round((s.estNtd / s.capitalNtd) * 10000) / 100 : 0;
+        s.capitalNtd > 0
+          ? Math.round((s.estNtd / s.capitalNtd) * 10000) / 100
+          : 0;
       return {
         ...s,
         executed: exec,
@@ -970,7 +959,9 @@ export default function App() {
     const totalNoTrades = allTargetItems.filter((i) => i.status === 'NO_TRADE');
     const totalExecuted = totalWins.length + totalLosses.length;
     const overallWinRate =
-      totalExecuted > 0 ? Math.round((totalWins.length / totalExecuted) * 1000) / 10 : 0;
+      totalExecuted > 0
+        ? Math.round((totalWins.length / totalExecuted) * 1000) / 10
+        : 0;
 
     const avgWinPct =
       totalWins.length > 0
@@ -1029,7 +1020,8 @@ export default function App() {
       dailyBreakdown,
       strategyBreakdown,
       executedRecords: allTargetItems.filter(
-        (i) => i.status === 'WIN' || i.status === 'LOSS' || i.status === 'NO_TRADE'
+        (i) =>
+          i.status === 'WIN' || i.status === 'LOSS' || i.status === 'NO_TRADE'
       )
     };
   }, [store, selectedDate, statsScope, rangeStartDate, rangeEndDate, costConfig]);
@@ -1037,7 +1029,8 @@ export default function App() {
   const filteredItems = useMemo(() => {
     return currentDayData.items.filter((item) => {
       const matchStatus = statusFilter === 'ALL' || item.status === statusFilter;
-      const matchStrategy = strategyFilter === 'ALL' || item.strategy === strategyFilter;
+      const matchStrategy =
+        strategyFilter === 'ALL' || item.strategy === strategyFilter;
       return matchStatus && matchStrategy;
     });
   }, [currentDayData.items, statusFilter, strategyFilter]);
@@ -1145,20 +1138,23 @@ export default function App() {
               settled.netNtd > 0 ? '+' : ''
             }$${settled.netNtd.toLocaleString()})`
           : '';
-      lines.push(`${item.code} ${item.name} (${lotsLabel})｜${statusText}${pctStr}`);
+      lines.push(
+        `${item.code} ${item.name} (${lotsLabel})｜${statusText}${pctStr}`
+      );
     });
 
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard
         .writeText(lines.join('\n'))
-        .then(() => showToast('已複製群組戰報文字，可直接貼上到 LINE 群組！'))
+        .then(() =>
+          showToast('已複製群組戰報文字，可直接貼上到 LINE 群組！')
+        )
         .catch(() => showToast('複製失敗，請手動選取複製'));
     } else {
       showToast('瀏覽器不支援自動複製，請手動複製');
     }
   };
 
-  // 若啟用群組暗號且尚未解鎖，顯示群組通行碼驗證畫面 (版主也可從此登入)
   if (!isGroupUnlocked) {
     return (
       <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4 font-sans">
@@ -1223,7 +1219,6 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 pb-16 font-sans selection:bg-amber-500/30 selection:text-amber-200">
-      {/* 浮動提示訊息 */}
       {toastMsg && (
         <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2 bg-slate-800 border border-amber-500/40 text-amber-200 px-4 py-3 rounded-xl shadow-2xl text-xs sm:text-sm font-medium animate-fade-in">
           <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
@@ -1231,10 +1226,8 @@ export default function App() {
         </div>
       )}
 
-      {/* 頂部導覽與全域設定列 */}
       <header className="sticky top-0 z-30 bg-slate-950/90 backdrop-blur-md border-b border-slate-800/90">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-          {/* 左側品牌標題 */}
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
               <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-amber-400 to-orange-500 flex items-center justify-center text-slate-950 font-black shadow-lg shadow-amber-500/20">
@@ -1258,14 +1251,15 @@ export default function App() {
             </div>
           </div>
 
-          {/* 右側控制列：交易成本設定、日期選擇、版主/群友模式切換 */}
           <div className="flex flex-wrap items-center gap-2">
-            {/* 交易成本設定列 */}
             <div className="flex flex-wrap items-center bg-slate-900 border border-slate-700/80 rounded-xl px-2.5 py-1.5 gap-2">
               <button
                 type="button"
                 disabled={!isAdminMode}
-                onClick={() => setIncludeCost((v) => !v)}
+                onClick={() => {
+                  setIncludeCost((v) => !v);
+                  markUserMutation();
+                }}
                 className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-bold border transition ${
                   includeCost
                     ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
@@ -1294,7 +1288,10 @@ export default function App() {
               <select
                 disabled={!isAdminMode}
                 value={taxRatePct}
-                onChange={(e) => setTaxRatePct(parseFloat(e.target.value))}
+                onChange={(e) => {
+                  setTaxRatePct(parseFloat(e.target.value));
+                  markUserMutation();
+                }}
                 aria-label="證交稅率"
                 className="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-xs text-slate-200 focus:outline-none focus:border-amber-400 disabled:opacity-75"
               >
@@ -1308,7 +1305,6 @@ export default function App() {
               </span>
             </div>
 
-            {/* 交易日期選擇器 */}
             <div className="flex items-center gap-1.5 bg-slate-900 border border-slate-700/80 rounded-xl px-3 py-1.5">
               <Calendar className="w-4 h-4 text-amber-400 shrink-0" />
               <input
@@ -1320,7 +1316,6 @@ export default function App() {
               />
             </div>
 
-            {/* 若啟用群組暗號且非版主，提供重新鎖定按鈕 */}
             {GROUP_PASSCODE && !isAuthorizedAdmin && (
               <button
                 type="button"
@@ -1333,7 +1328,6 @@ export default function App() {
               </button>
             )}
 
-            {/* 版主 / 群友唯讀切換按鈕 + Google 登入 */}
             {currentUser ? (
               <div className="flex items-center gap-1.5">
                 {isAuthorizedAdmin && (
@@ -1382,7 +1376,6 @@ export default function App() {
               </button>
             )}
 
-            {/* 雲端即時同步狀態燈號 */}
             <div
               title={
                 cloudSyncStatus === 'synced'
@@ -1421,7 +1414,6 @@ export default function App() {
           </div>
         </div>
 
-        {/* 主分頁導覽列 (分頁一：每日標的清單 | 分頁二：績效表統計) */}
         <div className="max-w-7xl mx-auto px-4 sm:px-6 border-t border-slate-800/60 bg-slate-900/40">
           <nav className="flex items-center justify-between">
             <div className="flex items-center gap-2 py-2">
@@ -1469,12 +1461,8 @@ export default function App() {
         </div>
       </header>
 
-      {/* =====================================================================
-          分頁一：每日標的清單
-         ===================================================================== */}
       {activeTab === 'WATCHLIST' && (
         <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-5 space-y-5">
-          {/* 頂部精簡狀態摘要條 */}
           <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 bg-slate-900/80 border border-slate-800 rounded-2xl p-3.5">
             <div className="flex items-center justify-between lg:justify-start lg:gap-3 px-2">
               <span className="text-xs text-slate-400">當日觸價進場</span>
@@ -1530,7 +1518,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* 檢視模式切換器 + 版主操作工具列 */}
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-slate-900/60 border border-slate-800 p-3.5 rounded-2xl">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-semibold text-slate-400 flex items-center gap-1 mr-1">
@@ -1658,7 +1645,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* 標的列表渲染區 */}
           {filteredItems.length === 0 ? (
             <div className="bg-slate-900/50 border border-dashed border-slate-800 rounded-2xl p-12 text-center space-y-3">
               <p className="text-slate-400 text-sm">
@@ -2392,9 +2378,6 @@ export default function App() {
         </main>
       )}
 
-      {/* =====================================================================
-          分頁二：績效表統計
-         ===================================================================== */}
       {activeTab === 'STATS' && (
         <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-900/80 border border-slate-800 p-4 rounded-2xl">
@@ -2813,7 +2796,6 @@ export default function App() {
         </main>
       )}
 
-      {/* Modal 1: 手動新增 / 詳細編輯標的 */}
       {isAddModalOpen && isAdminMode && (
         <StockFormModal
           initialItem={editingItem}
@@ -2828,7 +2810,6 @@ export default function App() {
         />
       )}
 
-      {/* Modal 3: 策略分類管理 */}
       {isStrategyModalOpen && isAdminMode && (
         <StrategyManagerModal
           strategies={strategies}
@@ -2839,7 +2820,6 @@ export default function App() {
         />
       )}
 
-      {/* Modal 4: 盤後走勢圖預覽視窗 */}
       {previewChartItem && (
         <ChartPreviewModal
           item={previewChartItem}
@@ -2847,7 +2827,6 @@ export default function App() {
         />
       )}
 
-      {/* Modal 2: 貼上 LINE 劇本一鍵解析匯入 */}
       {isPasteModalOpen && isAdminMode && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-xl w-full p-5 sm:p-6 shadow-2xl space-y-4">
@@ -2904,7 +2883,6 @@ export default function App() {
   );
 }
 
-// 策略分類管理 Modal
 function StrategyManagerModal({ strategies, onAdd, onDelete, onReset, onClose }) {
   const [newName, setNewName] = useState('');
 
@@ -2997,7 +2975,6 @@ function StrategyManagerModal({ strategies, onAdd, onDelete, onReset, onClose })
   );
 }
 
-// 獨立的新增/編輯表單 Modal 元件
 function StockFormModal({
   initialItem,
   strategies,
@@ -3495,7 +3472,6 @@ function StockFormModal({
   );
 }
 
-// 盤後走勢圖預覽 Modal 元件
 function ChartPreviewModal({ item, onClose }) {
   const [imgLoadFailed, setImgLoadFailed] = useState(false);
   const resolved = useMemo(() => resolveChartPreviewUrl(item?.chartUrl), [item?.chartUrl]);
