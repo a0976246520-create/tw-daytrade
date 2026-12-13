@@ -1,26 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createClient } from '@supabase/supabase-js';
-import {
-  Plus,
-  Trash2,
-  Edit3,
-  Check,
-  X,
-  Copy,
-  Download,
-  Upload,
-  Lock,
-  Unlock,
-  Eye,
-  LogOut,
-  RefreshCw,
-  AlertTriangle,
-  Layers,
-  List,
-  BarChart3,
-  Image as ImageIcon,
-  ClipboardPaste,
-} from 'lucide-react';
 
 const SUPABASE_URL = 'https://yvojpeixvftxoavswasn.supabase.co';
 const SUPABASE_PUBLISHABLE_KEY =
@@ -28,7 +7,7 @@ const SUPABASE_PUBLISHABLE_KEY =
 const WORKSPACE_ID = 'shared_workspace';
 const ADMIN_EMAIL = 'a0976246520@gmail.com';
 const GROUP_PASSCODE = '';
-const LOCAL_CACHE_KEY = 'tw_daytrade_supabase_clean_v1';
+const LOCAL_CACHE_KEY = 'tw_daytrade_final_v2';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true },
@@ -55,13 +34,13 @@ function getTodayStr() {
   return `${y}-${m}-${d}`;
 }
 
-function fmtDate(d) {
-  return d ? d.replace(/-/g, '/') : '';
+function formatDateLabel(dateStr) {
+  return dateStr ? dateStr.replace(/-/g, '/') : '';
 }
 
-function getDirs(item) {
+function normalizeDirections(item) {
   if (Array.isArray(item?.directions) && item.directions.length > 0) {
-    return item.directions.filter((x) => x === 'long' || x === 'short');
+    return item.directions.filter((d) => d === 'long' || d === 'short');
   }
   if (item?.direction === 'long' || item?.direction === 'short') {
     return [item.direction];
@@ -69,7 +48,7 @@ function getDirs(item) {
   return ['long'];
 }
 
-function getDirLabel(dirs) {
+function formatDirectionText(dirs) {
   const hasLong = dirs.includes('long');
   const hasShort = dirs.includes('short');
   if (hasLong && hasShort) return '多空皆可';
@@ -78,16 +57,20 @@ function getDirLabel(dirs) {
   return '未指定';
 }
 
-function emptyStore() {
+function createDefaultStore() {
   return {
     days: {},
     strategies: [...DEFAULT_STRATEGIES],
-    settings: { feeDiscount: 2, taxMode: 'daytrade_half', includeCost: true },
+    settings: {
+      feeDiscount: 2,
+      taxMode: 'daytrade_half',
+      includeCost: true,
+    },
   };
 }
 
-function cleanStore(raw) {
-  const base = emptyStore();
+function normalizeStore(raw) {
+  const base = createDefaultStore();
   if (!raw || typeof raw !== 'object') return base;
   return {
     days: raw.days && typeof raw.days === 'object' ? raw.days : {},
@@ -109,22 +92,22 @@ function cleanStore(raw) {
   };
 }
 
-function readLocal() {
+function readLocalCache() {
   try {
     const raw = localStorage.getItem(LOCAL_CACHE_KEY);
-    return raw ? cleanStore(JSON.parse(raw)) : null;
+    return raw ? normalizeStore(JSON.parse(raw)) : null;
   } catch {
     return null;
   }
 }
 
-function writeLocal(data) {
+function writeLocalCache(data) {
   try {
     localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify(data));
   } catch {}
 }
 
-function calcPnl(item, settings) {
+function calcTradePnl(item, settings) {
   const entry = Number(item.entryPrice) || 0;
   const exit = Number(item.exitPrice) || 0;
   const lots = Math.max(1, Number(item.lots) || 1);
@@ -135,7 +118,7 @@ function calcPnl(item, settings) {
     return { netPnl: 0, tradeValue };
   }
 
-  const isShort = getDirs(item)[0] === 'short';
+  const isShort = normalizeDirections(item)[0] === 'short';
   const gross = isShort ? (entry - exit) * shares : (exit - entry) * shares;
 
   let cost = 0;
@@ -151,8 +134,8 @@ function calcPnl(item, settings) {
   return { netPnl: Math.round(gross - cost), tradeValue };
 }
 
-function parseScript(text) {
-  const lines = String(text || '')
+function parseLineScript(rawText) {
+  const lines = String(rawText || '')
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean);
@@ -164,17 +147,16 @@ function parseScript(text) {
   const name =
     first.replace(code, '').replace(/[:：\-—|\/]+/g, ' ').trim() || '自選標的';
 
-  const all = lines.join('\n');
+  const full = lines.join('\n');
   const directions = [];
-  if (/多|做多|偏多|突破|支撐|承接/.test(all)) directions.push('long');
-  if (/空|做空|偏空|跌破|壓力|壓回/.test(all)) directions.push('short');
+  if (/多|做多|偏多|突破|支撐|承接/.test(full)) directions.push('long');
+  if (/空|做空|偏空|跌破|壓力|壓回/.test(full)) directions.push('short');
   if (!directions.length) directions.push('long');
 
-  const supMatch = all.match(/撐|支撐[:：]?\s*([0-9.,\s]+)/);
-  const resMatch = all.match(/壓|壓力[:：]?\s*([0-9.,\s]+)/);
-  const entryMatch = all.match(/進場|掛單|成本[:：]?\s*([0-9.]+)/);
-  const slMatch = all.match(/停損|SL[:：]?\s*([0-9.]+)/i);
-  const tpMatch = all.match(/停利|TP[:：]?\s*([0-9.]+)/i);
+  const supMatch = full.match(/撐|支撐[:：]?\s*([0-9.,\s]+)/);
+  const resMatch = full.match(/壓|壓力[:：]?\s*([0-9.,\s]+)/);
+  const entryMatch = full.match(/進場|掛單|成本[:：]?\s*([0-9.]+)/);
+  const exitMatch = full.match(/出場[:：]?\s*([0-9.]+)/);
 
   return {
     id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -186,16 +168,23 @@ function parseScript(text) {
     strategy: DEFAULT_STRATEGIES[0],
     script: lines.slice(1).join('\n') || first,
     entryPrice: entryMatch ? entryMatch[1] : '',
-    stopLoss: slMatch ? slMatch[1] : '',
-    takeProfit: tpMatch ? tpMatch[1] : '',
-    exitPrice: '',
+    exitPrice: exitMatch ? exitMatch[1] : '',
     lots: 1,
     result: 'none',
     chartUrl: '',
   };
 }
 
-function CompactList({ items, canEdit, onEdit, onDelete }) {
+function withTimeout(promise, ms = 5000) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) =>
+      window.setTimeout(() => reject(new Error('連線逾時，請稍後再試')), ms)
+    ),
+  ]);
+}
+
+function CompactSupportResistanceList({ items, canEdit, onEdit, onDelete }) {
   if (!items.length) {
     return (
       <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-6 text-center text-sm text-slate-400">
@@ -205,10 +194,9 @@ function CompactList({ items, canEdit, onEdit, onDelete }) {
   }
 
   return (
-    <div className="divide-y divide-slate-800 rounded-xl border border-slate-800 bg-slate-900/85">
+    <div className="divide-y divide-slate-800 rounded-xl border border-slate-800 bg-slate-900/90">
       {items.map((item) => {
-        const dirs = getDirs(item);
-        const label = getDirLabel(dirs);
+        const dirText = formatDirectionText(normalizeDirections(item));
         return (
           <div
             key={item.id}
@@ -220,7 +208,7 @@ function CompactList({ items, canEdit, onEdit, onDelete }) {
                   {item.code} {item.name}
                 </span>
                 <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] text-slate-200">
-                  {label}
+                  {dirText}
                 </span>
                 <span className="text-xs text-emerald-400">
                   撐：{item.support || '—'}
@@ -244,16 +232,16 @@ function CompactList({ items, canEdit, onEdit, onDelete }) {
                 <button
                   type="button"
                   onClick={() => onEdit(item)}
-                  className="p-1.5 rounded text-slate-400 hover:text-amber-300 hover:bg-slate-800"
+                  className="px-2 py-1 rounded text-xs text-slate-300 hover:text-amber-300 hover:bg-slate-800"
                 >
-                  <Edit3 className="w-3.5 h-3.5" />
+                  編輯
                 </button>
                 <button
                   type="button"
                   onClick={() => onDelete(item.id)}
-                  className="p-1.5 rounded text-slate-400 hover:text-rose-400 hover:bg-slate-800"
+                  className="px-2 py-1 rounded text-xs text-slate-300 hover:text-rose-400 hover:bg-slate-800"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
+                  刪除
                 </button>
               </div>
             )}
@@ -265,144 +253,165 @@ function CompactList({ items, canEdit, onEdit, onDelete }) {
 }
 
 export default function App() {
-  const [store, setStore] = useState(() => readLocal() || emptyStore());
+  const [store, setStore] = useState(() => readLocalCache() || createDefaultStore());
   const [selectedDate, setSelectedDate] = useState(() => getTodayStr());
   const [activeTab, setActiveTab] = useState('list');
   const [viewMode, setViewMode] = useState('card');
-  const [dirFilter, setDirFilter] = useState('all');
-  const [stratFilter, setStratFilter] = useState('all');
+  const [directionFilter, setDirectionFilter] = useState('all');
+  const [strategyFilter, setStrategyFilter] = useState('all');
 
   const [user, setUser] = useState(null);
-  const [guestMode, setGuestMode] = useState(false);
+  const [guestPreview, setGuestPreview] = useState(false);
   const [unlocked, setUnlocked] = useState(() => !GROUP_PASSCODE);
   const [passInput, setPassInput] = useState('');
-  const [passErr, setPassErr] = useState('');
+  const [passError, setPassError] = useState('');
 
-  const [showAuth, setShowAuth] = useState(false);
-  const [email, setEmail] = useState(ADMIN_EMAIL);
-  const [password, setPassword] = useState('');
-  const [authBusy, setAuthBusy] = useState(false);
-  const [authErr, setAuthErr] = useState('');
+  const [showAuthModal, setShowAuthModal] = useState(false);
+  const [authEmail, setAuthEmail] = useState(ADMIN_EMAIL);
+  const [authPassword, setAuthPassword] = useState('');
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authError, setAuthError] = useState('');
 
   const [syncState, setSyncState] = useState('idle');
-  const [syncErr, setSyncErr] = useState('');
-  const [syncedAt, setSyncedAt] = useState('');
+  const [syncError, setSyncError] = useState('');
+  const [lastSyncedAt, setLastSyncedAt] = useState('');
   const [toast, setToast] = useState('');
 
-  const [editing, setEditing] = useState(null);
-  const [showModal, setShowModal] = useState(false);
-  const [showScript, setShowScript] = useState(false);
+  const [editingTarget, setEditingTarget] = useState(null);
+  const [showTargetModal, setShowTargetModal] = useState(false);
+  const [showScriptModal, setShowScriptModal] = useState(false);
   const [scriptText, setScriptText] = useState('');
-  const [chartPreview, setChartPreview] = useState('');
+  const [previewChartUrl, setPreviewChartUrl] = useState('');
 
-  const fileRef = useRef(null);
-  const toastTimer = useRef(null);
-  const remoteLock = useRef(false);
+  const fileInputRef = useRef(null);
+  const toastTimerRef = useRef(null);
+  const remoteApplyingRef = useRef(false);
 
-  const canEdit = Boolean(user) && !guestMode;
+  const canEdit = Boolean(user) && !guestPreview;
 
-  function notify(msg) {
+  function showToast(msg) {
     setToast(msg);
-    if (toastTimer.current) window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(''), 2500);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(''), 2500);
   }
 
-  async function pullCloud(showLoading = false) {
-    if (showLoading) setSyncState('syncing');
+  async function pullCloudWorkspace(showSyncing = false) {
+    if (showSyncing) setSyncState('syncing');
     try {
-      const { data, error } = await supabase
-        .from('daytrade_workspace')
-        .select('data, updated_at')
-        .eq('id', WORKSPACE_ID)
-        .maybeSingle();
+      const { data, error } = await withTimeout(
+        supabase
+          .from('daytrade_workspace')
+          .select('data, updated_at')
+          .eq('id', WORKSPACE_ID)
+          .maybeSingle(),
+        5000
+      );
 
       if (error) throw new Error(error.message);
 
       if (data?.data && Object.keys(data.data).length > 0) {
-        const next = cleanStore(data.data);
-        remoteLock.current = true;
+        const next = normalizeStore(data.data);
+        remoteApplyingRef.current = true;
         setStore(next);
-        writeLocal(next);
+        writeLocalCache(next);
         window.setTimeout(() => {
-          remoteLock.current = false;
+          remoteApplyingRef.current = false;
         }, 50);
       }
 
       setSyncState('synced');
-      setSyncErr('');
+      setSyncError('');
       if (data?.updated_at) {
-        setSyncedAt(new Date(data.updated_at).toLocaleTimeString('zh-TW'));
+        setLastSyncedAt(new Date(data.updated_at).toLocaleTimeString('zh-TW'));
       }
     } catch (err) {
       setSyncState('error');
-      setSyncErr(`讀取失敗：${err?.message || '未知錯誤'}`);
+      setSyncError(`雲端讀取失敗：${err?.message || '未知錯誤'}`);
     }
   }
 
-  async function saveStore(nextRaw, label = '已儲存') {
-    const next = cleanStore(nextRaw);
+  async function saveWorkspace(nextRaw, label = '已儲存') {
+    const next = normalizeStore(nextRaw);
     setStore(next);
-    writeLocal(next);
+    writeLocalCache(next);
 
-    const { data: sessData } = await supabase.auth.getSession();
-    const activeUser = sessData?.session?.user || user;
+    let activeUser = user;
+    try {
+      const { data: sessionData } = await withTimeout(
+        supabase.auth.getSession(),
+        3000
+      );
+      activeUser = sessionData?.session?.user || user;
+    } catch {}
 
     if (!activeUser) {
-      setSyncErr('尚未登入版主帳號，資料僅存於本機；登入後才會寫入雲端與分享給群友。');
-      notify(`${label}（本機暫存）`);
+      setSyncError(
+        '尚未登入版主帳號，資料目前僅存於本機；登入後才會寫入 Supabase 並同步群友。'
+      );
+      showToast(`${label}（本機暫存）`);
       return;
     }
 
     setSyncState('syncing');
-    setSyncErr('');
+    setSyncError('');
 
     try {
-      const { data, error } = await supabase
-        .from('daytrade_workspace')
-        .upsert(
-          {
-            id: WORKSPACE_ID,
-            data: next,
-            updated_at: new Date().toISOString(),
-            updated_by: activeUser.email || ADMIN_EMAIL,
-          },
-          { onConflict: 'id' }
-        )
-        .select('id, updated_at')
-        .single();
+      const { data, error } = await withTimeout(
+        supabase
+          .from('daytrade_workspace')
+          .upsert(
+            {
+              id: WORKSPACE_ID,
+              data: next,
+              updated_at: new Date().toISOString(),
+              updated_by: activeUser.email || ADMIN_EMAIL,
+            },
+            { onConflict: 'id' }
+          )
+          .select('id, updated_at')
+          .single(),
+        6000
+      );
 
       if (error) throw new Error(error.message);
 
       setSyncState('synced');
-      setSyncErr('');
-      setSyncedAt(
+      setSyncError('');
+      setLastSyncedAt(
         data?.updated_at
           ? new Date(data.updated_at).toLocaleTimeString('zh-TW')
           : new Date().toLocaleTimeString('zh-TW')
       );
-      notify(`${label}並已同步`);
+      showToast(`${label}並已同步雲端`);
     } catch (err) {
       setSyncState('error');
-      setSyncErr(`Supabase 寫入失敗：${err?.message || '權限或網路錯誤'}`);
-      notify('儲存失敗，請看上方紅字');
+      setSyncError(
+        `Supabase 儲存失敗：${err?.message || '寫入被拒絕或網路異常'}`
+      );
+      showToast('雲端寫入失敗，請看上方紅字');
     }
   }
 
   useEffect(() => {
     let alive = true;
 
-    supabase.auth.getSession().then(({ data }) => {
-      if (alive) setUser(data?.session?.user || null);
-    });
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (alive) setUser(data?.session?.user || null);
+      })
+      .catch(() => {});
 
-    const { data: sub } = supabase.auth.onAuthStateChange((_ev, session) => {
-      if (alive) setUser(session?.user || null);
-    });
+    const { data: authListener } = supabase.auth.onAuthStateChange(
+      (_event, session) => {
+        if (alive) setUser(session?.user || null);
+      }
+    );
 
-    pullCloud(true);
+    pullCloudWorkspace(true);
 
     const channel = supabase
-      .channel('workspace_sync_channel')
+      .channel('daytrade_workspace_live')
       .on(
         'postgres_changes',
         {
@@ -412,88 +421,99 @@ export default function App() {
           filter: `id=eq.${WORKSPACE_ID}`,
         },
         (payload) => {
-          if (!alive || remoteLock.current) return;
+          if (!alive || remoteApplyingRef.current) return;
           if (payload.new?.data && typeof payload.new.data === 'object') {
-            const next = cleanStore(payload.new.data);
+            const next = normalizeStore(payload.new.data);
             setStore(next);
-            writeLocal(next);
+            writeLocalCache(next);
             setSyncState('synced');
-            setSyncErr('');
-            setSyncedAt(new Date().toLocaleTimeString('zh-TW'));
+            setSyncError('');
+            setLastSyncedAt(new Date().toLocaleTimeString('zh-TW'));
           }
         }
       )
       .subscribe();
 
-    const poll = window.setInterval(() => {
-      if (alive && !remoteLock.current) pullCloud(false);
+    const pollInterval = window.setInterval(() => {
+      if (alive && !remoteApplyingRef.current) {
+        pullCloudWorkspace(false);
+      }
     }, 15000);
 
     return () => {
       alive = false;
-      sub?.subscription?.unsubscribe();
+      authListener?.subscription?.unsubscribe();
       supabase.removeChannel(channel);
-      window.clearInterval(poll);
+      window.clearInterval(pollInterval);
     };
   }, []);
 
-  async function onLogin(e) {
+  async function handleAdminLogin(e) {
     e.preventDefault();
-    setAuthBusy(true);
-    setAuthErr('');
+    setAuthLoading(true);
+    setAuthError('');
     try {
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email: email.trim(),
-        password,
-      });
+      const { data, error } = await withTimeout(
+        supabase.auth.signInWithPassword({
+          email: authEmail.trim(),
+          password: authPassword,
+        }),
+        6000
+      );
       if (error) throw error;
       setUser(data.user);
-      setGuestMode(false);
-      setShowAuth(false);
-      setPassword('');
-      notify('版主登入成功');
-      await pullCloud(false);
+      setGuestPreview(false);
+      setShowAuthModal(false);
+      setAuthPassword('');
+      showToast('版主登入成功');
+      await pullCloudWorkspace(false);
     } catch (err) {
-      setAuthErr(err?.message || '登入失敗');
+      setAuthError(err?.message || '登入失敗');
     } finally {
-      setAuthBusy(false);
+      setAuthLoading(false);
     }
   }
 
-  async function onLogout() {
-    await supabase.auth.signOut();
+  async function handleLogout() {
+    await supabase.auth.signOut().catch(() => {});
     setUser(null);
-    setGuestMode(false);
-    notify('已登出');
+    setGuestPreview(false);
+    showToast('已登出');
   }
 
-  function onUnlock(e) {
+  function handleUnlockPasscode(e) {
     e.preventDefault();
     if (passInput.trim() === GROUP_PASSCODE) {
       setUnlocked(true);
-      setPassErr('');
-      pullCloud(true);
+      setPassError('');
+      pullCloudWorkspace(true);
     } else {
-      setPassErr('暗號錯誤');
+      setPassError('暗號錯誤');
     }
   }
 
-  const dayList = useMemo(() => {
-    const arr = store.days?.[selectedDate];
-    return Array.isArray(arr) ? arr : [];
+  const dayTargets = useMemo(() => {
+    const list = store.days?.[selectedDate];
+    return Array.isArray(list) ? list : [];
   }, [store.days, selectedDate]);
 
-  const filteredList = useMemo(() => {
-    return dayList.filter((item) => {
-      const dirs = getDirs(item);
-      if (dirFilter === 'long' && !dirs.includes('long')) return false;
-      if (dirFilter === 'short' && !dirs.includes('short')) return false;
-      if (dirFilter === 'both' && !(dirs.includes('long') && dirs.includes('short')))
+  const filteredTargets = useMemo(() => {
+    return dayTargets.filter((item) => {
+      const dirs = normalizeDirections(item);
+      if (directionFilter === 'long' && !dirs.includes('long')) return false;
+      if (directionFilter === 'short' && !dirs.includes('short')) return false;
+      if (
+        directionFilter === 'both' &&
+        !(dirs.includes('long') && dirs.includes('short'))
+      ) {
         return false;
-      if (stratFilter !== 'all' && item.strategy !== stratFilter) return false;
+      }
+      if (strategyFilter !== 'all' && item.strategy !== strategyFilter) {
+        return false;
+      }
       return true;
     });
-  }, [dayList, dirFilter, stratFilter]);
+  }, [dayTargets, directionFilter, strategyFilter]);
 
   const datesWithData = useMemo(() => {
     return Object.keys(store.days || {})
@@ -501,8 +521,8 @@ export default function App() {
       .sort((a, b) => b.localeCompare(a));
   }, [store.days]);
 
-  function openAdd() {
-    setEditing({
+  function openNewTarget() {
+    setEditingTarget({
       id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       code: '',
       name: '',
@@ -512,145 +532,147 @@ export default function App() {
       strategy: store.strategies?.[0] || DEFAULT_STRATEGIES[0],
       script: '',
       entryPrice: '',
-      stopLoss: '',
-      takeProfit: '',
       exitPrice: '',
       lots: 1,
       result: 'none',
       chartUrl: '',
     });
-    setShowModal(true);
+    setShowTargetModal(true);
   }
 
-  function openEdit(item) {
-    setEditing({ ...item, directions: getDirs(item) });
-    setShowModal(true);
+  function openEditTarget(item) {
+    setEditingTarget({ ...item, directions: normalizeDirections(item) });
+    setShowTargetModal(true);
   }
 
-  function toggleDir(key) {
-    setEditing((prev) => {
+  function toggleDirection(key) {
+    setEditingTarget((prev) => {
       if (!prev) return prev;
-      const cur = getDirs(prev);
-      const exists = cur.includes(key);
-      const next = exists ? cur.filter((x) => x !== key) : [...cur, key];
+      const current = normalizeDirections(prev);
+      const exists = current.includes(key);
+      const next = exists
+        ? current.filter((d) => d !== key)
+        : [...current, key];
       return { ...prev, directions: next.length ? next : [key] };
     });
   }
 
-  async function onSaveItem(e) {
+  async function handleSaveTarget(e) {
     e.preventDefault();
-    if (!editing) return;
-    const code = String(editing.code || '').trim().toUpperCase();
-    if (!code) {
-      notify('請輸入股票代號');
+    if (!editingTarget) return;
+    const cleanCode = String(editingTarget.code || '').trim().toUpperCase();
+    if (!cleanCode) {
+      showToast('請輸入股票代號');
       return;
     }
 
     const item = {
-      ...editing,
-      code,
-      name: String(editing.name || '').trim(),
-      directions: getDirs(editing),
-      support: String(editing.support || '').trim(),
-      resistance: String(editing.resistance || '').trim(),
-      script: String(editing.script || '').trim(),
-      chartUrl: String(editing.chartUrl || '').trim(),
+      ...editingTarget,
+      code: cleanCode,
+      name: String(editingTarget.name || '').trim(),
+      directions: normalizeDirections(editingTarget),
+      support: String(editingTarget.support || '').trim(),
+      resistance: String(editingTarget.resistance || '').trim(),
+      script: String(editingTarget.script || '').trim(),
+      chartUrl: String(editingTarget.chartUrl || '').trim(),
     };
 
-    const cur = Array.isArray(store.days?.[selectedDate])
+    const currentList = Array.isArray(store.days?.[selectedDate])
       ? store.days[selectedDate]
       : [];
-    const idx = cur.findIndex((x) => x.id === item.id);
-    const nextDay =
-      idx >= 0 ? cur.map((x, i) => (i === idx ? item : x)) : [item, ...cur];
+    const existsIdx = currentList.findIndex((t) => t.id === item.id);
+    const nextList =
+      existsIdx >= 0
+        ? currentList.map((t, i) => (i === existsIdx ? item : t))
+        : [item, ...currentList];
 
-    setShowModal(false);
-    setEditing(null);
-    await saveStore(
-      { ...store, days: { ...store.days, [selectedDate]: nextDay } },
-      idx >= 0 ? '已更新標的' : '已新增標的'
+    setShowTargetModal(false);
+    setEditingTarget(null);
+    await saveWorkspace(
+      { ...store, days: { ...store.days, [selectedDate]: nextList } },
+      existsIdx >= 0 ? '已更新標的' : '已新增標的'
     );
   }
 
-  async function onDeleteItem(id) {
-    const cur = Array.isArray(store.days?.[selectedDate])
+  async function handleDeleteTarget(id) {
+    const currentList = Array.isArray(store.days?.[selectedDate])
       ? store.days[selectedDate]
       : [];
-    await saveStore(
+    await saveWorkspace(
       {
         ...store,
-        days: { ...store.days, [selectedDate]: cur.filter((x) => x.id !== id) },
+        days: {
+          ...store.days,
+          [selectedDate]: currentList.filter((t) => t.id !== id),
+        },
       },
       '已刪除標的'
     );
   }
 
-  async function onSetResult(id, result) {
-    const cur = Array.isArray(store.days?.[selectedDate])
+  async function handleResultChange(id, result) {
+    const currentList = Array.isArray(store.days?.[selectedDate])
       ? store.days[selectedDate]
       : [];
-    await saveStore(
+    await saveWorkspace(
       {
         ...store,
         days: {
           ...store.days,
-          [selectedDate]: cur.map((x) => (x.id === id ? { ...x, result } : x)),
+          [selectedDate]: currentList.map((t) =>
+            t.id === id ? { ...t, result } : t
+          ),
         },
       },
-      '已更新判定'
+      '已更新盤後判定'
     );
   }
 
-  async function onAddScript(e) {
+  async function handleImportScript(e) {
     e.preventDefault();
-    const parsed = parseScript(scriptText);
+    const parsed = parseLineScript(scriptText);
     if (!parsed) return;
-    const cur = Array.isArray(store.days?.[selectedDate])
+    const currentList = Array.isArray(store.days?.[selectedDate])
       ? store.days[selectedDate]
       : [];
-    setShowScript(false);
+    setShowScriptModal(false);
     setScriptText('');
-    await saveStore(
-      { ...store, days: { ...store.days, [selectedDate]: [parsed, ...cur] } },
+    await saveWorkspace(
+      { ...store, days: { ...store.days, [selectedDate]: [parsed, ...currentList] } },
       '已匯入劇本'
     );
   }
 
-  const daySummary = useMemo(() => {
+  const dayStats = useMemo(() => {
     let wins = 0;
     let losses = 0;
     let netPnl = 0;
-    let value = 0;
-    dayList.forEach((t) => {
-      const c = calcPnl(t, store.settings);
+    dayTargets.forEach((t) => {
+      const c = calcTradePnl(t, store.settings);
       if (t.result === 'win') wins += 1;
       if (t.result === 'loss') losses += 1;
-      if (t.result === 'win' || t.result === 'loss') {
-        netPnl += c.netPnl;
-        value += c.tradeValue;
-      }
+      if (t.result === 'win' || t.result === 'loss') netPnl += c.netPnl;
     });
     const settled = wins + losses;
     return {
-      count: dayList.length,
+      count: dayTargets.length,
       wins,
       losses,
       winRate: settled ? ((wins / settled) * 100).toFixed(1) : '0.0',
-      retPct: value ? ((netPnl / value) * 100).toFixed(2) : '0.00',
       netPnl,
     };
-  }, [dayList, store.settings]);
+  }, [dayTargets, store.settings]);
 
-  const historySummary = useMemo(() => {
+  const totalStats = useMemo(() => {
     const rows = Object.entries(store.days || {})
       .sort((a, b) => b[0].localeCompare(a[0]))
-      .map(([date, items]) => {
-        const arr = Array.isArray(items) ? items : [];
+      .map(([date, arr]) => {
+        const list = Array.isArray(arr) ? arr : [];
         let wins = 0;
         let losses = 0;
         let netPnl = 0;
-        arr.forEach((t) => {
-          const c = calcPnl(t, store.settings);
+        list.forEach((t) => {
+          const c = calcTradePnl(t, store.settings);
           if (t.result === 'win') wins += 1;
           if (t.result === 'loss') losses += 1;
           if (t.result === 'win' || t.result === 'loss') netPnl += c.netPnl;
@@ -658,7 +680,7 @@ export default function App() {
         const settled = wins + losses;
         return {
           date,
-          count: arr.length,
+          count: list.length,
           wins,
           losses,
           winRate: settled ? ((wins / settled) * 100).toFixed(1) : '0.0',
@@ -666,36 +688,34 @@ export default function App() {
         };
       });
 
-    const totalNetPnl = rows.reduce((s, r) => s + r.netPnl, 0);
-    const totalWins = rows.reduce((s, r) => s + r.wins, 0);
-    const totalLosses = rows.reduce((s, r) => s + r.losses, 0);
-    const totalSettled = totalWins + totalLosses;
+    const netPnl = rows.reduce((s, r) => s + r.netPnl, 0);
+    const wins = rows.reduce((s, r) => s + r.wins, 0);
+    const losses = rows.reduce((s, r) => s + r.losses, 0);
+    const settled = wins + losses;
 
     return {
       rows,
-      totalNetPnl,
-      totalWins,
-      totalLosses,
-      overallWinRate: totalSettled
-        ? ((totalWins / totalSettled) * 100).toFixed(1)
-        : '0.0',
+      netPnl,
+      wins,
+      losses,
+      winRate: settled ? ((wins / settled) * 100).toFixed(1) : '0.0',
     };
   }, [store.days, store.settings]);
 
-  function onCopyReport() {
-    const text = [
-      `【${fmtDate(selectedDate)} 當沖規劃與績效】`,
-      `標的 ${daySummary.count} 檔｜${daySummary.wins}勝/${daySummary.losses}敗（勝率 ${daySummary.winRate}%）｜淨損益 ${daySummary.netPnl >= 0 ? '+' : ''}${daySummary.netPnl} 元`,
-      ...filteredList.map(
+  function handleCopyReport() {
+    const txt = [
+      `【${formatDateLabel(selectedDate)} 當沖規劃與績效】`,
+      `標的 ${dayStats.count} 檔｜${dayStats.wins}勝/${dayStats.losses}敗（勝率 ${dayStats.winRate}%）｜淨損益 ${dayStats.netPnl >= 0 ? '+' : ''}${dayStats.netPnl} 元`,
+      ...filteredTargets.map(
         (t) =>
-          `• ${t.code} ${t.name || ''} [${getDirLabel(getDirs(t))}] 撐:${t.support || '—'} / 壓:${t.resistance || '—'}｜${t.strategy || ''}`
+          `• ${t.code} ${t.name || ''} [${formatDirectionText(normalizeDirections(t))}] 撐:${t.support || '—'} / 壓:${t.resistance || '—'}｜${t.strategy || ''}`
       ),
     ].join('\n');
-    navigator.clipboard?.writeText(text);
-    notify('已複製戰報');
+    navigator.clipboard?.writeText(txt);
+    showToast('已複製戰報');
   }
 
-  function onExport() {
+  function handleExportJson() {
     const blob = new Blob([JSON.stringify(store, null, 2)], {
       type: 'application/json',
     });
@@ -705,17 +725,17 @@ export default function App() {
     a.download = `tw-daytrade-${selectedDate}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    notify('已匯出備份');
+    showToast('已下載備份');
   }
 
-  async function onImportFile(e) {
+  async function handleImportJson(e) {
     const f = e.target.files?.[0];
     if (!f) return;
     try {
-      const parsed = cleanStore(JSON.parse(await f.text()));
-      await saveStore(parsed, '已還原備份');
+      const parsed = normalizeStore(JSON.parse(await f.text()));
+      await saveWorkspace(parsed, '已還原備份');
     } catch {
-      notify('JSON 格式錯誤');
+      showToast('備份檔格式錯誤');
     } finally {
       e.target.value = '';
     }
@@ -725,13 +745,10 @@ export default function App() {
     return (
       <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4">
         <form
-          onSubmit={onUnlock}
+          onSubmit={handleUnlockPasscode}
           className="w-full max-w-sm rounded-2xl border border-slate-800 bg-slate-900 p-6 space-y-3"
         >
-          <div className="flex items-center gap-2 text-amber-400 font-bold">
-            <Lock className="w-4 h-4" />
-            <span>群組暗號驗證</span>
-          </div>
+          <div className="font-bold text-amber-400">群組暗號驗證</div>
           <input
             type="password"
             value={passInput}
@@ -739,7 +756,7 @@ export default function App() {
             placeholder="輸入群組暗號"
             className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm"
           />
-          {passErr && <p className="text-xs text-rose-400">{passErr}</p>}
+          {passError && <p className="text-xs text-rose-400">{passError}</p>}
           <button
             type="submit"
             className="w-full rounded-lg bg-amber-500 py-2 text-sm font-semibold text-slate-950"
@@ -750,9 +767,9 @@ export default function App() {
             type="button"
             onClick={() => {
               setUnlocked(true);
-              setShowAuth(true);
+              setShowAuthModal(true);
             }}
-            className="w-full text-xs text-slate-400 hover:text-amber-300 underline"
+            className="w-full text-xs text-slate-400 underline"
           >
             版主登入
           </button>
@@ -791,13 +808,12 @@ export default function App() {
                   ? '同步中...'
                   : 'Supabase 已連線'}
               </span>
-              {syncedAt && <span>最後同步：{syncedAt}</span>}
+              {lastSyncedAt && <span>最後同步：{lastSyncedAt}</span>}
               <button
                 type="button"
-                onClick={() => pullCloud(true)}
-                className="inline-flex items-center gap-1 hover:text-amber-300"
+                onClick={() => pullCloudWorkspace(true)}
+                className="underline hover:text-amber-300"
               >
-                <RefreshCw className="w-3 h-3" />
                 重整雲端
               </button>
             </div>
@@ -812,27 +828,25 @@ export default function App() {
             />
             <button
               type="button"
-              onClick={onExport}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs hover:border-slate-500"
+              onClick={handleExportJson}
+              className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs"
             >
-              <Download className="w-3.5 h-3.5" />
               備份
             </button>
             {canEdit && (
               <>
                 <button
                   type="button"
-                  onClick={() => fileRef.current?.click()}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs hover:border-slate-500"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs"
                 >
-                  <Upload className="w-3.5 h-3.5" />
                   還原
                 </button>
                 <input
-                  ref={fileRef}
+                  ref={fileInputRef}
                   type="file"
                   accept="application/json"
-                  onChange={onImportFile}
+                  onChange={handleImportJson}
                   className="hidden"
                 />
               </>
@@ -841,32 +855,29 @@ export default function App() {
               <>
                 <button
                   type="button"
-                  onClick={() => setGuestMode((v) => !v)}
-                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs ${
-                    guestMode
+                  onClick={() => setGuestPreview((v) => !v)}
+                  className={`rounded-lg border px-2.5 py-1.5 text-xs ${
+                    guestPreview
                       ? 'border-amber-400 bg-amber-500/20 text-amber-300'
                       : 'border-slate-700 bg-slate-900'
                   }`}
                 >
-                  <Eye className="w-3.5 h-3.5" />
-                  {guestMode ? '結束群友視角' : '群友視角'}
+                  {guestPreview ? '結束群友視角' : '群友視角'}
                 </button>
                 <button
                   type="button"
-                  onClick={onLogout}
-                  className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1.5 text-xs text-rose-300"
+                  onClick={handleLogout}
+                  className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1.5 text-xs text-rose-300"
                 >
-                  <LogOut className="w-3.5 h-3.5" />
                   登出
                 </button>
               </>
             ) : (
               <button
                 type="button"
-                onClick={() => setShowAuth(true)}
-                className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950"
+                onClick={() => setShowAuthModal(true)}
+                className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950"
               >
-                <Unlock className="w-3.5 h-3.5" />
                 版主登入
               </button>
             )}
@@ -875,30 +886,31 @@ export default function App() {
       </header>
 
       <main className="mx-auto max-w-6xl px-4 pt-4 space-y-4">
-        {syncErr && (
+        {syncError && (
           <div className="rounded-xl border border-rose-500/50 bg-rose-950/50 px-4 py-2.5 text-xs sm:text-sm text-rose-200 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
-              <span>{syncErr}</span>
-            </div>
-            <button type="button" onClick={() => setSyncErr('')}>
-              <X className="w-4 h-4" />
+            <span>{syncError}</span>
+            <button
+              type="button"
+              onClick={() => setSyncError('')}
+              className="text-rose-300 hover:text-white"
+            >
+              ✕
             </button>
           </div>
         )}
 
-        {dayList.length === 0 && datesWithData.length > 0 && (
+        {dayTargets.length === 0 && datesWithData.length > 0 && (
           <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs sm:text-sm text-amber-200 flex flex-wrap items-center justify-between gap-2">
             <span>
-              {fmtDate(selectedDate)} 尚無標的；最近有資料日期為{' '}
-              <strong>{fmtDate(datesWithData[0])}</strong>
+              {formatDateLabel(selectedDate)} 尚無標的；最近有資料日期為{' '}
+              <strong>{formatDateLabel(datesWithData[0])}</strong>
             </span>
             <button
               type="button"
               onClick={() => setSelectedDate(datesWithData[0])}
               className="rounded-lg bg-amber-500 px-3 py-1 text-xs font-semibold text-slate-950"
             >
-              前往 {fmtDate(datesWithData[0])}
+              前往 {formatDateLabel(datesWithData[0])}
             </button>
           </div>
         )}
@@ -907,64 +919,56 @@ export default function App() {
           <button
             type="button"
             onClick={() => setActiveTab('list')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm ${
+            className={`rounded-lg px-3.5 py-2 text-sm ${
               activeTab === 'list'
                 ? 'bg-amber-500 text-slate-950 font-semibold'
                 : 'bg-slate-900 text-slate-300'
             }`}
           >
-            <Layers className="w-4 h-4" />
-            每日標的清單（{daySummary.count}）
+            每日標的清單（{dayStats.count}）
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('stats')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm ${
+            className={`rounded-lg px-3.5 py-2 text-sm ${
               activeTab === 'stats'
                 ? 'bg-amber-500 text-slate-950 font-semibold'
                 : 'bg-slate-900 text-slate-300'
             }`}
           >
-            <BarChart3 className="w-4 h-4" />
             績效表統計
           </button>
         </div>
 
         {activeTab === 'list' ? (
           <>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
               <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3">
                 <div className="text-xs text-slate-400">當日標的</div>
-                <div className="text-lg font-bold">{daySummary.count} 檔</div>
+                <div className="text-lg font-bold">{dayStats.count} 檔</div>
               </div>
               <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3">
                 <div className="text-xs text-slate-400">當日勝率</div>
                 <div className="text-lg font-bold text-amber-400">
-                  {daySummary.winRate}%{' '}
+                  {dayStats.winRate}%{' '}
                   <span className="text-xs font-normal text-slate-400">
-                    ({daySummary.wins}勝/{daySummary.losses}敗)
+                    ({dayStats.wins}勝/{dayStats.losses}敗)
                   </span>
                 </div>
               </div>
-              <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3">
-                <div className="text-xs text-slate-400">加權報酬</div>
-                <div className="text-lg font-bold text-sky-300">
-                  {daySummary.retPct}%
-                </div>
-              </div>
-              <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3">
+              <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3 col-span-2 sm:col-span-1">
                 <div className="text-xs text-slate-400">當日淨損益</div>
                 <div
                   className={`text-lg font-bold ${
-                    daySummary.netPnl > 0
+                    dayStats.netPnl > 0
                       ? 'text-rose-400'
-                      : daySummary.netPnl < 0
+                      : dayStats.netPnl < 0
                       ? 'text-emerald-400'
                       : ''
                   }`}
                 >
-                  {daySummary.netPnl > 0 ? '+' : ''}
-                  {daySummary.netPnl.toLocaleString()} 元
+                  {dayStats.netPnl > 0 ? '+' : ''}
+                  {dayStats.netPnl.toLocaleString()} 元
                 </div>
               </div>
             </div>
@@ -975,32 +979,30 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setViewMode('card')}
-                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs ${
+                    className={`rounded-md px-2.5 py-1 text-xs ${
                       viewMode === 'card'
                         ? 'bg-amber-500 text-slate-950 font-semibold'
                         : 'text-slate-300'
                     }`}
                   >
-                    <Layers className="w-3.5 h-3.5" />
                     完整卡片
                   </button>
                   <button
                     type="button"
                     onClick={() => setViewMode('compact_sr')}
-                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs ${
+                    className={`rounded-md px-2.5 py-1 text-xs ${
                       viewMode === 'compact_sr'
                         ? 'bg-amber-500 text-slate-950 font-semibold'
                         : 'text-slate-300'
                     }`}
                   >
-                    <List className="w-3.5 h-3.5" />
                     撐壓簡易條列
                   </button>
                 </div>
 
                 <select
-                  value={dirFilter}
-                  onChange={(e) => setDirFilter(e.target.value)}
+                  value={directionFilter}
+                  onChange={(e) => setDirectionFilter(e.target.value)}
                   className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs"
                 >
                   <option value="all">全部方向</option>
@@ -1010,8 +1012,8 @@ export default function App() {
                 </select>
 
                 <select
-                  value={stratFilter}
-                  onChange={(e) => setStratFilter(e.target.value)}
+                  value={strategyFilter}
+                  onChange={(e) => setStrategyFilter(e.target.value)}
                   className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs"
                 >
                   <option value="all">所有策略</option>
@@ -1026,29 +1028,26 @@ export default function App() {
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={onCopyReport}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs"
+                  onClick={handleCopyReport}
+                  className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs"
                 >
-                  <Copy className="w-3.5 h-3.5" />
                   複製戰報
                 </button>
                 {canEdit && (
                   <>
                     <button
                       type="button"
-                      onClick={() => setShowScript(true)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-600/50 bg-emerald-600/20 px-2.5 py-1.5 text-xs text-emerald-200"
+                      onClick={() => setShowScriptModal(true)}
+                      className="rounded-lg border border-emerald-600/50 bg-emerald-600/20 px-2.5 py-1.5 text-xs text-emerald-200"
                     >
-                      <ClipboardPaste className="w-3.5 h-3.5" />
                       貼上劇本
                     </button>
                     <button
                       type="button"
-                      onClick={openAdd}
-                      className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950"
+                      onClick={openNewTarget}
+                      className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950"
                     >
-                      <Plus className="w-3.5 h-3.5" />
-                      新增標的
+                      + 新增標的
                     </button>
                   </>
                 )}
@@ -1056,19 +1055,19 @@ export default function App() {
             </div>
 
             {viewMode === 'compact_sr' ? (
-              <CompactList
-                items={filteredList}
+              <CompactSupportResistanceList
+                items={filteredTargets}
                 canEdit={canEdit}
-                onEdit={openEdit}
-                onDelete={onDeleteItem}
+                onEdit={openEditTarget}
+                onDelete={handleDeleteTarget}
               />
-            ) : filteredList.length === 0 ? (
+            ) : filteredTargets.length === 0 ? (
               <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-8 text-center space-y-3">
                 <p className="text-sm text-slate-400">目前尚無規劃標的。</p>
                 {canEdit && (
                   <button
                     type="button"
-                    onClick={openAdd}
+                    onClick={openNewTarget}
                     className="rounded-lg bg-amber-500 px-3.5 py-2 text-xs font-semibold text-slate-950"
                   >
                     + 新增第一檔標的
@@ -1077,9 +1076,9 @@ export default function App() {
               </div>
             ) : (
               <div className="space-y-3">
-                {filteredList.map((item) => {
-                  const dirs = getDirs(item);
-                  const pnl = calcPnl(item, store.settings);
+                {filteredTargets.map((item) => {
+                  const dirs = normalizeDirections(item);
+                  const pnl = calcTradePnl(item, store.settings);
                   return (
                     <div
                       key={item.id}
@@ -1095,7 +1094,7 @@ export default function App() {
                               {item.name}
                             </span>
                             <span className="rounded bg-slate-800 px-2 py-0.5 text-xs text-slate-200">
-                              {getDirLabel(dirs)}
+                              {formatDirectionText(dirs)}
                             </span>
                             <span className="text-xs text-sky-300">
                               {item.strategy}
@@ -1125,10 +1124,9 @@ export default function App() {
                           {item.chartUrl && (
                             <button
                               type="button"
-                              onClick={() => setChartPreview(item.chartUrl)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 text-xs text-sky-300"
+                              onClick={() => setPreviewChartUrl(item.chartUrl)}
+                              className="rounded-lg border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 text-xs text-sky-300"
                             >
-                              <ImageIcon className="w-3.5 h-3.5" />
                               走勢圖
                             </button>
                           )}
@@ -1136,18 +1134,16 @@ export default function App() {
                             <>
                               <button
                                 type="button"
-                                onClick={() => openEdit(item)}
-                                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs"
+                                onClick={() => openEditTarget(item)}
+                                className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs"
                               >
-                                <Edit3 className="w-3.5 h-3.5" />
                                 修改
                               </button>
                               <button
                                 type="button"
-                                onClick={() => onDeleteItem(item.id)}
-                                className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-xs text-rose-300"
+                                onClick={() => handleDeleteTarget(item.id)}
+                                className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-xs text-rose-300"
                               >
-                                <Trash2 className="w-3.5 h-3.5" />
                                 刪除
                               </button>
                             </>
@@ -1168,7 +1164,7 @@ export default function App() {
                             <>
                               <button
                                 type="button"
-                                onClick={() => onSetResult(item.id, 'win')}
+                                onClick={() => handleResultChange(item.id, 'win')}
                                 className={`px-2 py-0.5 rounded ${
                                   item.result === 'win'
                                     ? 'bg-rose-500 text-white font-semibold'
@@ -1179,7 +1175,9 @@ export default function App() {
                               </button>
                               <button
                                 type="button"
-                                onClick={() => onSetResult(item.id, 'loss')}
+                                onClick={() =>
+                                  handleResultChange(item.id, 'loss')
+                                }
                                 className={`px-2 py-0.5 rounded ${
                                   item.result === 'loss'
                                     ? 'bg-emerald-500 text-slate-950 font-semibold'
@@ -1190,7 +1188,9 @@ export default function App() {
                               </button>
                               <button
                                 type="button"
-                                onClick={() => onSetResult(item.id, 'none')}
+                                onClick={() =>
+                                  handleResultChange(item.id, 'none')
+                                }
                                 className={`px-2 py-0.5 rounded ${
                                   !item.result || item.result === 'none'
                                     ? 'bg-slate-600 text-white font-semibold'
@@ -1239,28 +1239,28 @@ export default function App() {
               <div className="rounded-xl border border-slate-800 bg-slate-900 p-4">
                 <div className="text-xs text-slate-400">累計勝率</div>
                 <div className="text-xl font-bold text-amber-400 mt-1">
-                  {historySummary.overallWinRate}%
+                  {totalStats.winRate}%
                 </div>
               </div>
               <div className="rounded-xl border border-slate-800 bg-slate-900 p-4">
                 <div className="text-xs text-slate-400">累計勝敗</div>
                 <div className="text-xl font-bold mt-1">
-                  {historySummary.totalWins}勝 / {historySummary.totalLosses}敗
+                  {totalStats.wins}勝 / {totalStats.losses}敗
                 </div>
               </div>
               <div className="rounded-xl border border-slate-800 bg-slate-900 p-4">
                 <div className="text-xs text-slate-400">累計淨損益</div>
                 <div
                   className={`text-xl font-bold mt-1 ${
-                    historySummary.totalNetPnl > 0
+                    totalStats.netPnl > 0
                       ? 'text-rose-400'
-                      : historySummary.totalNetPnl < 0
+                      : totalStats.netPnl < 0
                       ? 'text-emerald-400'
                       : ''
                   }`}
                 >
-                  {historySummary.totalNetPnl > 0 ? '+' : ''}
-                  {historySummary.totalNetPnl.toLocaleString()} 元
+                  {totalStats.netPnl > 0 ? '+' : ''}
+                  {totalStats.netPnl.toLocaleString()} 元
                 </div>
               </div>
             </div>
@@ -1277,7 +1277,7 @@ export default function App() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/80">
-                  {historySummary.rows.map((r) => (
+                  {totalStats.rows.map((r) => (
                     <tr key={r.date}>
                       <td className="py-2.5 px-3">
                         <button
@@ -1288,7 +1288,7 @@ export default function App() {
                           }}
                           className="text-amber-400 hover:underline"
                         >
-                          {fmtDate(r.date)}
+                          {formatDateLabel(r.date)}
                         </button>
                       </td>
                       <td className="py-2.5 px-3">{r.count} 檔</td>
@@ -1317,16 +1317,20 @@ export default function App() {
         )}
       </main>
 
-      {showModal && editing && (
+      {showTargetModal && editingTarget && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 overflow-y-auto">
           <form
-            onSubmit={onSaveItem}
+            onSubmit={handleSaveTarget}
             className="w-full max-w-lg rounded-2xl border border-slate-700 bg-slate-900 p-5 space-y-3 my-auto"
           >
             <div className="flex items-center justify-between">
               <h2 className="font-bold text-white">標的設定</h2>
-              <button type="button" onClick={() => setShowModal(false)}>
-                <X className="w-5 h-5 text-slate-400" />
+              <button
+                type="button"
+                onClick={() => setShowTargetModal(false)}
+                className="text-slate-400 hover:text-white"
+              >
+                ✕
               </button>
             </div>
 
@@ -1338,9 +1342,9 @@ export default function App() {
                 <input
                   type="text"
                   required
-                  value={editing.code}
+                  value={editingTarget.code}
                   onChange={(e) =>
-                    setEditing((p) => ({ ...p, code: e.target.value }))
+                    setEditingTarget((p) => ({ ...p, code: e.target.value }))
                   }
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm"
                 />
@@ -1351,9 +1355,9 @@ export default function App() {
                 </label>
                 <input
                   type="text"
-                  value={editing.name}
+                  value={editingTarget.name}
                   onChange={(e) =>
-                    setEditing((p) => ({ ...p, name: e.target.value }))
+                    setEditingTarget((p) => ({ ...p, name: e.target.value }))
                   }
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm"
                 />
@@ -1366,25 +1370,26 @@ export default function App() {
               </label>
               <div className="flex flex-wrap items-center gap-2">
                 {DIRECTION_OPTIONS.map((opt) => {
-                  const active = getDirs(editing).includes(opt.key);
+                  const active = normalizeDirections(editingTarget).includes(
+                    opt.key
+                  );
                   return (
                     <button
                       key={opt.key}
                       type="button"
-                      onClick={() => toggleDir(opt.key)}
-                      className={`inline-flex items-center gap-1 rounded-lg border px-3 py-1.5 text-xs ${
+                      onClick={() => toggleDirection(opt.key)}
+                      className={`rounded-lg border px-3 py-1.5 text-xs ${
                         active
                           ? 'border-amber-400 bg-amber-500 text-slate-950 font-semibold'
                           : 'border-slate-700 bg-slate-950 text-slate-300'
                       }`}
                     >
-                      {active && <Check className="w-3.5 h-3.5" />}
-                      {opt.label}
+                      {active ? `✓ ${opt.label}` : opt.label}
                     </button>
                   );
                 })}
                 <span className="text-xs text-amber-300">
-                  {getDirLabel(getDirs(editing))}
+                  {formatDirectionText(normalizeDirections(editingTarget))}
                 </span>
               </div>
             </div>
@@ -1396,9 +1401,9 @@ export default function App() {
                 </label>
                 <input
                   type="text"
-                  value={editing.support}
+                  value={editingTarget.support}
                   onChange={(e) =>
-                    setEditing((p) => ({ ...p, support: e.target.value }))
+                    setEditingTarget((p) => ({ ...p, support: e.target.value }))
                   }
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm"
                 />
@@ -1409,9 +1414,12 @@ export default function App() {
                 </label>
                 <input
                   type="text"
-                  value={editing.resistance}
+                  value={editingTarget.resistance}
                   onChange={(e) =>
-                    setEditing((p) => ({ ...p, resistance: e.target.value }))
+                    setEditingTarget((p) => ({
+                      ...p,
+                      resistance: e.target.value,
+                    }))
                   }
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm"
                 />
@@ -1421,9 +1429,9 @@ export default function App() {
             <div>
               <label className="block text-xs text-slate-400 mb-1">策略</label>
               <select
-                value={editing.strategy}
+                value={editingTarget.strategy}
                 onChange={(e) =>
-                  setEditing((p) => ({ ...p, strategy: e.target.value }))
+                  setEditingTarget((p) => ({ ...p, strategy: e.target.value }))
                 }
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm"
               >
@@ -1439,9 +1447,9 @@ export default function App() {
               <label className="block text-xs text-slate-400 mb-1">劇本</label>
               <textarea
                 rows={3}
-                value={editing.script}
+                value={editingTarget.script}
                 onChange={(e) =>
-                  setEditing((p) => ({ ...p, script: e.target.value }))
+                  setEditingTarget((p) => ({ ...p, script: e.target.value }))
                 }
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm"
               />
@@ -1455,9 +1463,12 @@ export default function App() {
                 <input
                   type="number"
                   step="any"
-                  value={editing.entryPrice}
+                  value={editingTarget.entryPrice}
                   onChange={(e) =>
-                    setEditing((p) => ({ ...p, entryPrice: e.target.value }))
+                    setEditingTarget((p) => ({
+                      ...p,
+                      entryPrice: e.target.value,
+                    }))
                   }
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm"
                 />
@@ -1469,9 +1480,12 @@ export default function App() {
                 <input
                   type="number"
                   step="any"
-                  value={editing.exitPrice}
+                  value={editingTarget.exitPrice}
                   onChange={(e) =>
-                    setEditing((p) => ({ ...p, exitPrice: e.target.value }))
+                    setEditingTarget((p) => ({
+                      ...p,
+                      exitPrice: e.target.value,
+                    }))
                   }
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm"
                 />
@@ -1483,9 +1497,9 @@ export default function App() {
                 <input
                   type="number"
                   min="1"
-                  value={editing.lots}
+                  value={editingTarget.lots}
                   onChange={(e) =>
-                    setEditing((p) => ({ ...p, lots: e.target.value }))
+                    setEditingTarget((p) => ({ ...p, lots: e.target.value }))
                   }
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm"
                 />
@@ -1495,9 +1509,9 @@ export default function App() {
                   判定
                 </label>
                 <select
-                  value={editing.result || 'none'}
+                  value={editingTarget.result || 'none'}
                   onChange={(e) =>
-                    setEditing((p) => ({ ...p, result: e.target.value }))
+                    setEditingTarget((p) => ({ ...p, result: e.target.value }))
                   }
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm"
                 >
@@ -1514,9 +1528,9 @@ export default function App() {
               </label>
               <input
                 type="url"
-                value={editing.chartUrl || ''}
+                value={editingTarget.chartUrl || ''}
                 onChange={(e) =>
-                  setEditing((p) => ({ ...p, chartUrl: e.target.value }))
+                  setEditingTarget((p) => ({ ...p, chartUrl: e.target.value }))
                 }
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm"
               />
@@ -1525,7 +1539,7 @@ export default function App() {
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setShowModal(false)}
+                onClick={() => setShowTargetModal(false)}
                 className="rounded-lg border border-slate-700 px-4 py-2 text-xs text-slate-300"
               >
                 取消
@@ -1541,16 +1555,20 @@ export default function App() {
         </div>
       )}
 
-      {showScript && (
+      {showScriptModal && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
           <form
-            onSubmit={onAddScript}
+            onSubmit={handleImportScript}
             className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-5 space-y-3"
           >
             <div className="flex items-center justify-between">
               <h2 className="font-bold text-white">貼上 LINE 劇本</h2>
-              <button type="button" onClick={() => setShowScript(false)}>
-                <X className="w-5 h-5 text-slate-400" />
+              <button
+                type="button"
+                onClick={() => setShowScriptModal(false)}
+                className="text-slate-400 hover:text-white"
+              >
+                ✕
               </button>
             </div>
             <textarea
@@ -1563,7 +1581,7 @@ export default function App() {
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setShowScript(false)}
+                onClick={() => setShowScriptModal(false)}
                 className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs"
               >
                 取消
@@ -1579,48 +1597,52 @@ export default function App() {
         </div>
       )}
 
-      {showAuth && (
+      {showAuthModal && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
           <form
-            onSubmit={onLogin}
+            onSubmit={handleAdminLogin}
             className="w-full max-w-sm rounded-2xl border border-slate-700 bg-slate-900 p-5 space-y-3"
           >
             <div className="flex items-center justify-between">
               <h2 className="font-bold text-white">版主管理登入</h2>
-              <button type="button" onClick={() => setShowAuth(false)}>
-                <X className="w-5 h-5 text-slate-400" />
+              <button
+                type="button"
+                onClick={() => setShowAuthModal(false)}
+                className="text-slate-400 hover:text-white"
+              >
+                ✕
               </button>
             </div>
             <input
               type="email"
               required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              value={authEmail}
+              onChange={(e) => setAuthEmail(e.target.value)}
               className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm"
             />
             <input
               type="password"
               required
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              value={authPassword}
+              onChange={(e) => setAuthPassword(e.target.value)}
               placeholder="密碼"
               className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm"
             />
-            {authErr && <p className="text-xs text-rose-400">{authErr}</p>}
+            {authError && <p className="text-xs text-rose-400">{authError}</p>}
             <button
               type="submit"
-              disabled={authBusy}
+              disabled={authLoading}
               className="w-full rounded-lg bg-amber-500 py-2 text-sm font-semibold text-slate-950"
             >
-              {authBusy ? '登入中...' : '登入'}
+              {authLoading ? '登入中...' : '登入'}
             </button>
           </form>
         </div>
       )}
 
-      {chartPreview && (
+      {previewChartUrl && (
         <div
-          onClick={() => setChartPreview('')}
+          onClick={() => setPreviewChartUrl('')}
           className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4"
         >
           <div
@@ -1628,12 +1650,16 @@ export default function App() {
             className="max-w-4xl w-full rounded-2xl border border-slate-700 bg-slate-900 p-3 space-y-2"
           >
             <div className="flex justify-end">
-              <button type="button" onClick={() => setChartPreview('')}>
-                <X className="w-5 h-5 text-slate-400" />
+              <button
+                type="button"
+                onClick={() => setPreviewChartUrl('')}
+                className="text-slate-400 hover:text-white"
+              >
+                ✕
               </button>
             </div>
             <img
-              src={chartPreview}
+              src={previewChartUrl}
               alt="走勢圖預覽"
               className="w-full max-h-[75vh] object-contain rounded-lg bg-slate-950"
             />
