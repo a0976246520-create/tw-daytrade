@@ -2006,6 +2006,19 @@ export default function App() {
                             </button>
                           )}
                         </div>
+
+                        <div className="bg-slate-950/70 border border-slate-800/90 rounded-xl p-2.5 space-y-1">
+                          <div className="text-xs font-bold text-sky-300">
+                            策略：{item.strategy}
+                          </div>
+                          {item.note && (
+                            <div className="text-xs text-slate-400 leading-relaxed space-y-0.5">
+                              {splitScriptLines(item.note).map((line, idx) => (
+                                <div key={idx}>{line}</div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
                       </div>
 
                       <div className="lg:col-span-5 bg-slate-950/70 border border-slate-800/90 rounded-xl p-3 space-y-2.5">
