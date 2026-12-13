@@ -205,14 +205,6 @@ const getDirectionDisplay = (item) => {
   const dirs = getNormalizedDirections(item);
   const hasLong = dirs.includes('LONG');
   const hasShort = dirs.includes('SHORT');
-  if (hasLong && hasShort) {
-    return {
-      key: 'BOTH',
-      label: '多空皆可',
-      shortLabel: '多空',
-      badgeClass: 'bg-amber-500/15 text-amber-300 border-amber-500/35'
-    };
-  }
   if (hasLong) {
     return {
       key: 'LONG',
@@ -639,10 +631,7 @@ export default function App() {
   const [manualReadOnlyPreview, setManualReadOnlyPreview] = useState(false);
   const isAdminMode = isAuthorizedAdmin && !manualReadOnlyPreview;
 
-  const [selectedDate, setSelectedDate] = useState(() => {
-    const keys = Object.keys(store).sort().reverse();
-    return keys.includes(todayStr) ? todayStr : keys[0] || todayStr;
-  });
+  const [selectedDate, setSelectedDate] = useState(todayStr);
 
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [directionFilter, setDirectionFilter] = useState('ALL');
