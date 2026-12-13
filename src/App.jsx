@@ -12,6 +12,7 @@ import {
   Calculator,
   ArrowUpRight,
   ArrowDownRight,
+  ArrowLeftRight,
   FileText,
   X,
   RotateCcw,
@@ -35,7 +36,6 @@ import {
   ExternalLink,
   Download
 } from 'lucide-react';
-import { createClient } from '@supabase/supabase-js';
 
 // =========================================================================
 // 群組與版主權限設定區
@@ -47,14 +47,139 @@ const ADMIN_EMAILS = [
 ];
 const GROUP_PASSCODE = '8888';
 
-// 您的 Supabase 專案連線設定 (不限制每日讀寫次數)
+// 您的 Supabase 專案連線設定 (零外部套件依賴，原生 REST API 連線)
 const SUPABASE_URL = 'https://yvojpeixvftxoavswasn.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_qUYlpMcZnA8TYZ2pCBv3xg_charTruZ';
-
-// 初始化 Supabase 客戶端
-const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const WORKSPACE_TABLE = 'daytrade_workspace';
 const WORKSPACE_ID = 'shared_workspace';
+const SUPABASE_SESSION_STORAGE_KEY = 'tw_daytrade_supabase_session_v1';
+
+// 原生 Supabase Auth & PostgREST 輕量客戶端 (免安裝 @supabase/supabase-js 即可在任何環境編譯)
+const supabaseRest = {
+  getStoredSession() {
+    try {
+      const raw = localStorage.getItem(SUPABASE_SESSION_STORAGE_KEY);
+      if (!raw) return null;
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  },
+  setStoredSession(session) {
+    try {
+      if (session) {
+        localStorage.setItem(SUPABASE_SESSION_STORAGE_KEY, JSON.stringify(session));
+      } else {
+        localStorage.removeItem(SUPABASE_SESSION_STORAGE_KEY);
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  },
+  async signInWithPassword({ email, password }) {
+    const res = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=password`, {
+      method: 'POST',
+      headers: {
+        apikey: SUPABASE_ANON_KEY,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ email, password })
+    });
+    const json = await res.json();
+    if (!res.ok) {
+      return {
+        data: null,
+        error: { message: json.error_description || json.msg || json.message || '帳號或密碼錯誤' }
+      };
+    }
+    this.setStoredSession(json);
+    return { data: { user: json.user, session: json }, error: null };
+  },
+  async refreshSession(refreshToken) {
+    if (!refreshToken) return null;
+    try {
+      const res = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`, {
+        method: 'POST',
+        headers: {
+          apikey: SUPABASE_ANON_KEY,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ refresh_token: refreshToken })
+      });
+      if (!res.ok) {
+        this.setStoredSession(null);
+        return null;
+      }
+      const json = await res.json();
+      this.setStoredSession(json);
+      return json;
+    } catch {
+      return null;
+    }
+  },
+  async getValidSession() {
+    const session = this.getStoredSession();
+    if (!session || !session.access_token) return null;
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (session.expires_at && session.expires_at - 60 < nowSec) {
+      return await this.refreshSession(session.refresh_token);
+    }
+    return session;
+  },
+  async signOut() {
+    const session = this.getStoredSession();
+    this.setStoredSession(null);
+    if (session?.access_token) {
+      try {
+        await fetch(`${SUPABASE_URL}/auth/v1/logout`, {
+          method: 'POST',
+          headers: {
+            apikey: SUPABASE_ANON_KEY,
+            Authorization: `Bearer ${session.access_token}`
+          }
+        });
+      } catch {
+        // ignore network error on logout
+      }
+    }
+  },
+  async fetchWorkspace() {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/${WORKSPACE_TABLE}?id=eq.${encodeURIComponent(WORKSPACE_ID)}&select=data,updated_at`,
+      {
+        headers: {
+          apikey: SUPABASE_ANON_KEY,
+          Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+          Accept: 'application/json'
+        }
+      }
+    );
+    if (!res.ok) {
+      const errJson = await res.json().catch(() => ({}));
+      throw { code: errJson.code || String(res.status), message: errJson.message || res.statusText };
+    }
+    const rows = await res.json();
+    return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
+  },
+  async upsertWorkspace(rowPayload, accessToken) {
+    const token = accessToken || SUPABASE_ANON_KEY;
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/${WORKSPACE_TABLE}?on_conflict=id`, {
+      method: 'POST',
+      headers: {
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+        Prefer: 'resolution=merge-duplicates,return=minimal'
+      },
+      body: JSON.stringify(rowPayload)
+    });
+    if (!res.ok) {
+      const errJson = await res.json().catch(() => ({}));
+      throw { code: errJson.code || String(res.status), message: errJson.message || res.statusText };
+    }
+    return true;
+  }
+};
 
 // 預設 5 大核心策略分類
 const DEFAULT_STRATEGIES = [
@@ -64,6 +189,45 @@ const DEFAULT_STRATEGIES = [
   '回踩支撐不破(多)',
   '低開支撐轉壓(空)'
 ];
+
+// 統一正規化多空方向陣列 (支援複選 LONG + SHORT，並相容舊版單選 direction 欄位)
+const getNormalizedDirections = (item) => {
+  if (Array.isArray(item?.directions) && item.directions.length > 0) {
+    const valid = item.directions.filter((d) => d === 'LONG' || d === 'SHORT');
+    if (valid.length > 0) return Array.from(new Set(valid));
+  }
+  if (item?.direction === 'BOTH') return ['LONG', 'SHORT'];
+  if (item?.direction === 'LONG') return ['LONG'];
+  return ['SHORT'];
+};
+
+const getDirectionDisplay = (item) => {
+  const dirs = getNormalizedDirections(item);
+  const hasLong = dirs.includes('LONG');
+  const hasShort = dirs.includes('SHORT');
+  if (hasLong && hasShort) {
+    return {
+      key: 'BOTH',
+      label: '多空皆可',
+      shortLabel: '多空',
+      badgeClass: 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+    };
+  }
+  if (hasLong) {
+    return {
+      key: 'LONG',
+      label: '偏多觀察',
+      shortLabel: '偏多',
+      badgeClass: 'bg-rose-500/15 text-rose-300 border-rose-500/35'
+    };
+  }
+  return {
+    key: 'SHORT',
+    label: '偏空觀察',
+    shortLabel: '偏空',
+    badgeClass: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+  };
+};
 
 const splitScriptLines = (noteText) => {
   if (!noteText) return [];
@@ -142,8 +306,18 @@ const roundToTwTick = (price) => {
 };
 
 const recalculateRiskLevels = (item) => {
+  const dirs = getNormalizedDirections(item);
+  const primaryDirection =
+    dirs.includes('SHORT') && !dirs.includes('LONG')
+      ? 'SHORT'
+      : dirs.includes('LONG') && !dirs.includes('SHORT')
+      ? 'LONG'
+      : item.direction === 'LONG'
+      ? 'LONG'
+      : 'SHORT';
+
   const entry = parseFloat(item.entryPrice) || 0;
-  const isShort = item.direction === 'SHORT';
+  const isShort = primaryDirection === 'SHORT';
   let slPrice = parseFloat(item.slPrice) || 0;
   let slPercent = parseFloat(item.slPercent) || 0;
   let tpPrice = parseFloat(item.tpPrice) || 0;
@@ -177,6 +351,8 @@ const recalculateRiskLevels = (item) => {
 
   return {
     ...item,
+    directions: dirs,
+    direction: primaryDirection,
     slPrice,
     slPercent,
     tpPrice,
@@ -262,12 +438,25 @@ const parseLineWatchlistText = (rawText) => {
 
   const parsedItems = [];
   let currentItem = null;
+  let detectedDirs = new Set();
   const stockStartRegex = /^(\d{4,6})\s+([^\d\s/]+)\s+(.+)$/;
+
+  const finalizeCurrent = () => {
+    if (!currentItem) return;
+    const dirsArr = detectedDirs.size > 0 ? Array.from(detectedDirs) : ['SHORT'];
+    currentItem.directions = dirsArr;
+    currentItem.direction =
+      dirsArr.includes('LONG') && !dirsArr.includes('SHORT') ? 'LONG' : 'SHORT';
+    parsedItems.push(recalculateRiskLevels(currentItem));
+  };
 
   lines.forEach((line) => {
     const match = !line.startsWith('【') ? line.match(stockStartRegex) : null;
 
     if (match) {
+      finalizeCurrent();
+      detectedDirs = new Set();
+
       const [, code, name, restLevels] = match;
       let resPart = '';
       let supPart = '';
@@ -282,10 +471,6 @@ const parseLineWatchlistText = (rawText) => {
         supPart = tokens.slice(1).join(' ') || '';
       }
 
-      if (currentItem) {
-        parsedItems.push(recalculateRiskLevels(currentItem));
-      }
-
       const firstSupMatch = supPart.match(/(\d+(?:\.\d+)?)/);
       const firstResMatch = resPart.match(/(\d+(?:\.\d+)?)/);
       const defaultEntry = firstSupMatch
@@ -298,6 +483,7 @@ const parseLineWatchlistText = (rawText) => {
         id: `parsed-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
         code,
         name,
+        directions: ['SHORT'],
         direction: 'SHORT',
         resistance: resPart,
         support: supPart,
@@ -326,33 +512,35 @@ const parseLineWatchlistText = (rawText) => {
       }
 
       if (line.includes('開高') && (line.includes('回落') || line.includes('不過'))) {
-        currentItem.direction = 'SHORT';
+        detectedDirs.add('SHORT');
         currentItem.strategy = '開高壓力回落(空)';
-      } else if (
+      }
+      if (
         line.includes('壓力') &&
         (line.includes('不過') || line.includes('上不來'))
       ) {
-        currentItem.direction = 'SHORT';
+        detectedDirs.add('SHORT');
         currentItem.strategy = '回測壓力位不過(空)';
-      } else if (
+      }
+      if (
         line.includes('突破') &&
         (line.includes('轉撐') || line.includes('回踩'))
       ) {
-        currentItem.direction = 'LONG';
+        detectedDirs.add('LONG');
         currentItem.strategy = '突破壓力回踩轉撐(多)';
-      } else if (line.includes('有撐') || line.includes('不破')) {
-        currentItem.direction = 'LONG';
+      }
+      if (line.includes('有撐') || line.includes('不破')) {
+        detectedDirs.add('LONG');
         currentItem.strategy = '回踩支撐不破(多)';
-      } else if (line.includes('低開') || line.includes('上不來')) {
-        currentItem.direction = 'SHORT';
+      }
+      if (line.includes('低開') || line.includes('上不來')) {
+        detectedDirs.add('SHORT');
         currentItem.strategy = '低開支撐轉壓(空)';
       }
     }
   });
 
-  if (currentItem) {
-    parsedItems.push(recalculateRiskLevels(currentItem));
-  }
+  finalizeCurrent();
 
   return parsedItems;
 };
@@ -457,6 +645,7 @@ export default function App() {
   });
 
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [directionFilter, setDirectionFilter] = useState('ALL');
   const [strategyFilter, setStrategyFilter] = useState('ALL');
   const [statsScope, setStatsScope] = useState('ALL_TIME');
   const [rangeStartDate, setRangeStartDate] = useState(todayStr);
@@ -506,133 +695,119 @@ export default function App() {
       );
       localStorage.setItem(
         'tw_daytrade_fee_discount_v3',
-        payload.feeDiscountInput
+        String(payload.feeDiscountInput)
       );
       localStorage.setItem(
         'tw_daytrade_tax_rate_v3',
         String(payload.taxRatePct)
       );
     } catch (e) {
-      console.error('Failed to save localStorage', e);
+      console.error('Failed to save local cache', e);
     }
   }, []);
 
-  const applyRemoteWorkspaceData = useCallback((cloudData) => {
-    if (!cloudData || typeof cloudData !== 'object') return;
-    if (localMutationSeqRef.current > lastSyncedSeqRef.current) {
-      return;
-    }
-
-    if (cloudData.store && typeof cloudData.store === 'object' && Object.keys(cloudData.store).length > 0) {
-      setStore(cloudData.store);
-      try {
-        localStorage.setItem(
-          'tw_daytrade_tracker_final_v1',
-          JSON.stringify(cloudData.store)
-        );
-      } catch (e) {
-        console.error(e);
+  const applyRemoteWorkspaceData = useCallback(
+    (remoteData) => {
+      if (!remoteData || typeof remoteData !== 'object') return;
+      const remoteSeq = Number(remoteData.mutationSeq || 0);
+      if (remoteSeq > 0 && remoteSeq < localMutationSeqRef.current) {
+        return;
       }
-    }
-    if (Array.isArray(cloudData.strategies) && cloudData.strategies.length > 0) {
-      setStrategies(cloudData.strategies);
-    }
-    if (typeof cloudData.feeDiscountInput === 'string') {
-      setFeeDiscountInput(cloudData.feeDiscountInput);
-    }
-    if (typeof cloudData.taxRatePct === 'number') {
-      setTaxRatePct(cloudData.taxRatePct);
-    }
-    if (typeof cloudData.includeCost === 'boolean') {
-      setIncludeCost(cloudData.includeCost);
-    }
-  }, []);
+      if (remoteSeq > lastSyncedSeqRef.current) {
+        lastSyncedSeqRef.current = remoteSeq;
+      }
 
-  // 監聽 Supabase Auth 登入狀態
+      if (
+        remoteData.store &&
+        typeof remoteData.store === 'object' &&
+        Object.keys(remoteData.store).length > 0
+      ) {
+        setStore(remoteData.store);
+        setSelectedDate((prev) => {
+          if (remoteData.store[prev]) return prev;
+          const keys = Object.keys(remoteData.store).sort().reverse();
+          return keys.includes(todayStr) ? todayStr : keys[0] || todayStr;
+        });
+      }
+
+      if (
+        Array.isArray(remoteData.strategies) &&
+        remoteData.strategies.length > 0
+      ) {
+        setStrategies(remoteData.strategies);
+      }
+      if (remoteData.feeDiscountInput !== undefined) {
+        setFeeDiscountInput(String(remoteData.feeDiscountInput));
+      }
+      if (remoteData.taxRatePct !== undefined) {
+        setTaxRatePct(Number(remoteData.taxRatePct));
+      }
+      if (typeof remoteData.includeCost === 'boolean') {
+        setIncludeCost(remoteData.includeCost);
+      }
+
+      saveLocalCache({
+        store: remoteData.store || latestPayloadRef.current.store,
+        strategies: remoteData.strategies || latestPayloadRef.current.strategies,
+        feeDiscountInput:
+          remoteData.feeDiscountInput !== undefined
+            ? String(remoteData.feeDiscountInput)
+            : latestPayloadRef.current.feeDiscountInput,
+        taxRatePct:
+          remoteData.taxRatePct !== undefined
+            ? Number(remoteData.taxRatePct)
+            : latestPayloadRef.current.taxRatePct
+      });
+    },
+    [todayStr, saveLocalCache]
+  );
+
+  // 初始化檢查本地保存的 Supabase 版主登入工作階段
   useEffect(() => {
     let mounted = true;
-    supabase.auth.getSession().then(({ data: { session } }) => {
+    supabaseRest.getValidSession().then((session) => {
       if (!mounted) return;
       setCurrentUser(session?.user || null);
       if (session?.user) {
         setManualReadOnlyPreview(false);
       }
     });
-
-    const {
-      data: { subscription }
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (!mounted) return;
-      setCurrentUser(session?.user || null);
-      if (session?.user) {
-        setManualReadOnlyPreview(false);
-      }
-    });
-
     return () => {
       mounted = false;
-      subscription.unsubscribe();
     };
   }, []);
 
-  // 初始讀取與監聽 Supabase Realtime 即時同步
+  // 初始讀取與定時輪詢 Supabase 雲端資料 (每 8 秒自動同步最新內容)
   useEffect(() => {
     let mounted = true;
 
-    const fetchInitialWorkspace = async () => {
+    const syncFromCloud = async (isInitial = false) => {
       try {
-        const { data, error } = await supabase
-          .from(WORKSPACE_TABLE)
-          .select('data')
-          .eq('id', WORKSPACE_ID)
-          .maybeSingle();
-
+        const row = await supabaseRest.fetchWorkspace();
         if (!mounted) return;
-        if (error) {
-          console.error('Supabase fetch error:', error);
-          setCloudSyncStatus('error');
-          setLastErrorDetail(`[${error.code || 'SUPABASE_READ'}] ${error.message}`);
-          return;
-        }
         setCloudSyncStatus('synced');
-        if (data?.data) {
-          applyRemoteWorkspaceData(data.data);
+        setLastErrorDetail('');
+        if (row?.data) {
+          applyRemoteWorkspaceData(row.data);
         }
       } catch (err) {
         if (!mounted) return;
-        console.error('Supabase fetch exception:', err);
-        setCloudSyncStatus('error');
+        if (isInitial) {
+          console.error('Supabase fetch error:', err);
+          setCloudSyncStatus('error');
+          setLastErrorDetail(`[${err?.code || 'SUPABASE_READ'}] ${err?.message || '讀取失敗'}`);
+        }
       }
     };
 
-    fetchInitialWorkspace();
-
-    const channel = supabase
-      .channel('public:daytrade_workspace')
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: WORKSPACE_TABLE,
-          filter: `id=eq.${WORKSPACE_ID}`
-        },
-        (payload) => {
-          setCloudSyncStatus('synced');
-          if (payload?.new?.data) {
-            applyRemoteWorkspaceData(payload.new.data);
-          }
-        }
-      )
-      .subscribe((status) => {
-        if (status === 'SUBSCRIBED') {
-          setCloudSyncStatus('synced');
-        }
-      });
+    syncFromCloud(true);
+    const intervalId = setInterval(() => {
+      syncFromCloud(false);
+    }, 8000);
 
     return () => {
       mounted = false;
-      supabase.removeChannel(channel);
+      clearInterval(intervalId);
     };
   }, [applyRemoteWorkspaceData]);
 
@@ -641,9 +816,7 @@ export default function App() {
       const payload = explicitPayload || latestPayloadRef.current;
       saveLocalCache(payload);
 
-      const {
-        data: { session }
-      } = await supabase.auth.getSession();
+      const session = await supabaseRest.getValidSession();
       const activeUser = session?.user || currentUser;
 
       const whitelistLower = ADMIN_EMAILS.map((e) =>
@@ -652,6 +825,7 @@ export default function App() {
       const userEmailLower = (activeUser?.email || '').trim().toLowerCase();
       const canWriteCloud =
         Boolean(activeUser) &&
+        Boolean(session?.access_token) &&
         (whitelistLower.length === 0 || whitelistLower.includes(userEmailLower));
 
       if (!canWriteCloud) {
@@ -671,7 +845,7 @@ export default function App() {
       setCloudSyncStatus('saving');
 
       try {
-        const { error } = await supabase.from(WORKSPACE_TABLE).upsert(
+        await supabaseRest.upsertWorkspace(
           {
             id: WORKSPACE_ID,
             data: {
@@ -685,12 +859,8 @@ export default function App() {
             updated_at: new Date().toISOString(),
             updated_by: activeUser.email || activeUser.id
           },
-          { onConflict: 'id' }
+          session.access_token
         );
-
-        if (error) {
-          throw error;
-        }
 
         lastSyncedSeqRef.current = Math.max(lastSyncedSeqRef.current, targetSeq);
         setLastErrorDetail('');
@@ -797,7 +967,7 @@ export default function App() {
     setAdminLoginError('');
     setIsLoggingIn(true);
     try {
-      const { data, error } = await supabase.auth.signInWithPassword({
+      const { data, error } = await supabaseRest.signInWithPassword({
         email: adminEmailInput.trim(),
         password: adminPasswordInput
       });
@@ -805,6 +975,8 @@ export default function App() {
         setAdminLoginError(`登入失敗：${error.message}`);
         return;
       }
+      setCurrentUser(data.user || null);
+      setManualReadOnlyPreview(false);
       setIsAdminLoginModalOpen(false);
       setAdminPasswordInput('');
       const emailLower = (data.user?.email || '').trim().toLowerCase();
@@ -825,7 +997,8 @@ export default function App() {
 
   const handleAdminLogout = async () => {
     try {
-      await supabase.auth.signOut();
+      await supabaseRest.signOut();
+      setCurrentUser(null);
       showToast('已登出版主帳號，切換為群友唯讀模式');
     } catch (err) {
       console.error('Sign-out failed:', err);
@@ -1227,9 +1400,16 @@ export default function App() {
       const matchStatus = statusFilter === 'ALL' || item.status === statusFilter;
       const matchStrategy =
         strategyFilter === 'ALL' || item.strategy === strategyFilter;
-      return matchStatus && matchStrategy;
+      const dirs = getNormalizedDirections(item);
+      const matchDirection =
+        directionFilter === 'ALL'
+          ? true
+          : directionFilter === 'BOTH'
+          ? dirs.includes('LONG') && dirs.includes('SHORT')
+          : dirs.includes(directionFilter);
+      return matchStatus && matchStrategy && matchDirection;
     });
-  }, [currentDayData.items, statusFilter, strategyFilter]);
+  }, [currentDayData.items, statusFilter, strategyFilter, directionFilter]);
 
   const handleQuickUpdateItem = (id, patch) => {
     if (!isAdminMode) return;
@@ -1245,6 +1425,19 @@ export default function App() {
       '',
       false
     );
+  };
+
+  // 循環切換多空觀察狀態：偏空觀察 -> 偏多觀察 -> 多空皆可 -> 偏空觀察
+  const handleCycleDirection = (item) => {
+    if (!isAdminMode) return;
+    const disp = getDirectionDisplay(item);
+    if (disp.key === 'SHORT') {
+      handleQuickUpdateItem(item.id, { directions: ['LONG'], direction: 'LONG' });
+    } else if (disp.key === 'LONG') {
+      handleQuickUpdateItem(item.id, { directions: ['LONG', 'SHORT'], direction: 'SHORT' });
+    } else {
+      handleQuickUpdateItem(item.id, { directions: ['SHORT'], direction: 'SHORT' });
+    }
   };
 
   const handleDeleteItem = (id) => {
@@ -1337,6 +1530,7 @@ export default function App() {
     ];
 
     currentDayData.items.forEach((item) => {
+      const dirInfo = getDirectionDisplay(item);
       const statusText =
         item.status === 'WIN'
           ? '🔴 盈'
@@ -1354,7 +1548,7 @@ export default function App() {
             }$${settled.netNtd.toLocaleString()})`
           : '';
       lines.push(
-        `${item.code} ${item.name} (${lotsLabel})｜${statusText}${pctStr}`
+        `${item.code} ${item.name} [${dirInfo.shortLabel}] (${lotsLabel})｜${statusText}${pctStr}`
       );
     });
 
@@ -1734,63 +1928,65 @@ export default function App() {
 
       {/* 分頁一：每日標的清單 */}
       {activeTab === 'WATCHLIST' && (
-        <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-5 space-y-5">
-          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 bg-slate-900/80 border border-slate-800 rounded-2xl p-3.5">
-            <div className="flex items-center justify-between lg:justify-start lg:gap-3 px-2">
-              <span className="text-xs text-slate-400">當日觸價進場</span>
-              <span className="font-mono text-base font-bold text-white">
-                {dayStats.executedCount} / {dayStats.totalCount} 檔
-              </span>
+        <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-5 space-y-4">
+          {viewMode !== 'LEVELS' && (
+            <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 bg-slate-900/80 border border-slate-800 rounded-2xl p-3.5">
+              <div className="flex items-center justify-between lg:justify-start lg:gap-3 px-2">
+                <span className="text-xs text-slate-400">當日觸價進場</span>
+                <span className="font-mono text-base font-bold text-white">
+                  {dayStats.executedCount} / {dayStats.totalCount} 檔
+                </span>
+              </div>
+              <div className="flex items-center justify-between lg:justify-start lg:gap-3 px-2 border-l border-slate-800">
+                <span className="text-xs text-slate-400">當日勝率</span>
+                <span
+                  className={`font-mono text-base font-bold ${
+                    dayStats.winRate >= 50 ? 'text-rose-400' : 'text-slate-200'
+                  }`}
+                >
+                  {dayStats.winRate}%
+                </span>
+              </div>
+              <div className="flex items-center justify-between lg:justify-start lg:gap-3 px-2 lg:border-l border-slate-800">
+                <span className="text-xs text-slate-400">進場總成交值</span>
+                <span className="font-mono text-sm sm:text-base font-bold text-slate-200">
+                  ${dayStats.totalExecutedCapital.toLocaleString()}
+                </span>
+              </div>
+              <div className="flex items-center justify-between lg:justify-start lg:gap-3 px-2 border-l border-slate-800">
+                <span className="text-xs text-slate-400">當日加權報酬 %</span>
+                <span
+                  className={`font-mono text-base font-bold ${
+                    dayStats.netPnlPercent > 0
+                      ? 'text-rose-400'
+                      : dayStats.netPnlPercent < 0
+                      ? 'text-emerald-400'
+                      : 'text-slate-300'
+                  }`}
+                >
+                  {dayStats.netPnlPercent > 0 ? '+' : ''}
+                  {dayStats.netPnlPercent.toFixed(2)}%
+                </span>
+              </div>
+              <div className="col-span-2 lg:col-span-1 flex items-center justify-between lg:justify-start lg:gap-3 px-2 lg:border-l border-slate-800 pt-2 lg:pt-0 border-t lg:border-t-0">
+                <span className="text-xs text-slate-400">當日淨損益</span>
+                <span
+                  className={`font-mono text-base font-bold ${
+                    dayStats.estimatedNtd > 0
+                      ? 'text-rose-400'
+                      : dayStats.estimatedNtd < 0
+                      ? 'text-emerald-400'
+                      : 'text-slate-400'
+                  }`}
+                >
+                  {dayStats.estimatedNtd > 0 ? '+' : ''}$
+                  {dayStats.estimatedNtd.toLocaleString()} 元
+                </span>
+              </div>
             </div>
-            <div className="flex items-center justify-between lg:justify-start lg:gap-3 px-2 border-l border-slate-800">
-              <span className="text-xs text-slate-400">當日勝率</span>
-              <span
-                className={`font-mono text-base font-bold ${
-                  dayStats.winRate >= 50 ? 'text-rose-400' : 'text-slate-200'
-                }`}
-              >
-                {dayStats.winRate}%
-              </span>
-            </div>
-            <div className="flex items-center justify-between lg:justify-start lg:gap-3 px-2 lg:border-l border-slate-800">
-              <span className="text-xs text-slate-400">進場總成交值</span>
-              <span className="font-mono text-sm sm:text-base font-bold text-slate-200">
-                ${dayStats.totalExecutedCapital.toLocaleString()}
-              </span>
-            </div>
-            <div className="flex items-center justify-between lg:justify-start lg:gap-3 px-2 border-l border-slate-800">
-              <span className="text-xs text-slate-400">當日加權報酬 %</span>
-              <span
-                className={`font-mono text-base font-bold ${
-                  dayStats.netPnlPercent > 0
-                    ? 'text-rose-400'
-                    : dayStats.netPnlPercent < 0
-                    ? 'text-emerald-400'
-                    : 'text-slate-300'
-                }`}
-              >
-                {dayStats.netPnlPercent > 0 ? '+' : ''}
-                {dayStats.netPnlPercent.toFixed(2)}%
-              </span>
-            </div>
-            <div className="col-span-2 lg:col-span-1 flex items-center justify-between lg:justify-start lg:gap-3 px-2 lg:border-l border-slate-800 pt-2 lg:pt-0 border-t lg:border-t-0">
-              <span className="text-xs text-slate-400">當日淨損益</span>
-              <span
-                className={`font-mono text-base font-bold ${
-                  dayStats.estimatedNtd > 0
-                    ? 'text-rose-400'
-                    : dayStats.estimatedNtd < 0
-                    ? 'text-emerald-400'
-                    : 'text-slate-400'
-                }`}
-              >
-                {dayStats.estimatedNtd > 0 ? '+' : ''}$
-                {dayStats.estimatedNtd.toLocaleString()} 元
-              </span>
-            </div>
-          </div>
+          )}
 
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-slate-900/60 border border-slate-800 p-3.5 rounded-2xl">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-slate-900/60 border border-slate-800 p-3 rounded-2xl">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-semibold text-slate-400 flex items-center gap-1 mr-1">
                 <Layers className="w-3.5 h-3.5 text-amber-400" />
@@ -1800,7 +1996,7 @@ export default function App() {
                 {[
                   { key: 'ALL', label: '全顯示', desc: '完整撐壓、智慧單與盈虧' },
                   { key: 'PNL', label: '盈虧顯示', desc: '只看標的與盈/虧/無操作' },
-                  { key: 'LEVELS', label: '撐壓顯示', desc: '只看標的、撐壓與策略' }
+                  { key: 'LEVELS', label: '撐壓顯示', desc: '條列式簡易檢視：標的、撐壓、策略與劇本' }
                 ].map((mode) => (
                   <button
                     key={mode.key}
@@ -1818,11 +2014,22 @@ export default function App() {
                 ))}
               </div>
 
+              <select
+                value={directionFilter}
+                onChange={(e) => setDirectionFilter(e.target.value)}
+                className="bg-slate-950 border border-slate-700/80 text-slate-300 text-xs rounded-xl px-2.5 py-2 focus:outline-none focus:border-amber-500"
+              >
+                <option value="ALL">全部方向</option>
+                <option value="LONG">含偏多觀察</option>
+                <option value="SHORT">含偏空觀察</option>
+                <option value="BOTH">僅看多空皆可</option>
+              </select>
+
               {viewMode !== 'LEVELS' && (
                 <select
                   value={statusFilter}
                   onChange={(e) => setStatusFilter(e.target.value)}
-                  className="bg-slate-950 border border-slate-700/80 text-slate-300 text-xs rounded-xl px-3 py-2 focus:outline-none focus:border-amber-500"
+                  className="bg-slate-950 border border-slate-700/80 text-slate-300 text-xs rounded-xl px-2.5 py-2 focus:outline-none focus:border-amber-500"
                 >
                   <option value="ALL">全部狀態 ({currentDayData.items.length})</option>
                   <option value="WIN">僅看：盈 ({dayStats.winCount})</option>
@@ -1837,7 +2044,7 @@ export default function App() {
                   <select
                     value={strategyFilter}
                     onChange={(e) => setStrategyFilter(e.target.value)}
-                    className="bg-slate-950 border border-slate-700/80 text-slate-300 text-xs rounded-xl px-3 py-2 focus:outline-none focus:border-amber-500"
+                    className="bg-slate-950 border border-slate-700/80 text-slate-300 text-xs rounded-xl px-2.5 py-2 focus:outline-none focus:border-amber-500"
                   >
                     <option value="ALL">所有策略分類 ({strategies.length})</option>
                     {strategies.map((opt) => (
@@ -1948,18 +2155,24 @@ export default function App() {
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {filteredItems.map((item) => {
                 const settled = getItemSettlement(item, costConfig);
+                const dirInfo = getDirectionDisplay(item);
                 return (
                   <div
                     key={item.id}
                     className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex items-center justify-between gap-3 shadow"
                   >
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="font-mono text-base font-bold text-amber-300 bg-amber-500/10 px-2 py-0.5 rounded-lg border border-amber-500/20">
                           {item.code}
                         </span>
                         <span className="text-base font-bold text-white truncate">
                           {item.name}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[11px] font-bold border ${dirInfo.badgeClass}`}
+                        >
+                          {dirInfo.shortLabel}
                         </span>
                         <span className="text-[11px] font-mono text-slate-400 bg-slate-950 px-1.5 py-0.5 rounded border border-slate-800">
                           {item.entryPrice}元・{item.lots || 1}張
@@ -2086,47 +2299,75 @@ export default function App() {
               })}
             </div>
           ) : viewMode === 'LEVELS' ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+            /* 撐壓簡易條列檢視：緊湊單畫面一目了然（僅顯示標的、偏多/偏空、撐壓、策略、劇本） */
+            <div className="bg-slate-900/95 border border-slate-800 rounded-2xl overflow-hidden shadow-lg divide-y divide-slate-800/80">
               {filteredItems.map((item) => {
-                const isShort = item.direction === 'SHORT';
+                const dirInfo = getDirectionDisplay(item);
+                const scriptLines = splitScriptLines(item.note);
                 return (
                   <div
                     key={item.id}
-                    className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3 shadow hover:border-slate-700 transition"
+                    className="px-3.5 py-2.5 hover:bg-slate-800/40 transition flex flex-col lg:flex-row lg:items-center justify-between gap-2"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="font-mono text-base font-bold text-amber-300 bg-amber-500/10 px-2.5 py-0.5 rounded-lg border border-amber-500/20 shrink-0">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-w-0 flex-1">
+                      {/* 1. 標的代號 + 名稱 + 偏多/偏空觀察 */}
+                      <div className="flex items-center gap-1.5 shrink-0 min-w-[165px]">
+                        <span className="font-mono text-xs sm:text-sm font-bold text-amber-300 bg-amber-500/10 px-1.5 py-0.5 rounded border border-amber-500/25">
                           {item.code}
                         </span>
-                        <span className="text-base font-bold text-white truncate">
+                        <span className="text-sm font-bold text-white truncate max-w-[84px]">
                           {item.name}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[11px] font-bold border ${dirInfo.badgeClass}`}
+                        >
+                          {dirInfo.label}
                         </span>
                       </div>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <span
-                          className={`px-2 py-0.5 rounded-md text-xs font-bold border ${
-                            isShort
-                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                              : 'bg-rose-500/15 text-rose-300 border-rose-500/30'
-                          }`}
-                        >
-                          {isShort ? '偏空規劃' : '偏多規劃'}
+                      {/* 2. 撐壓價位 */}
+                      <div className="flex items-center gap-1.5 font-mono text-xs shrink-0">
+                        <span className="px-2 py-0.5 rounded bg-rose-950/60 text-rose-300 border border-rose-800/40">
+                          壓 <strong className="font-bold">{item.resistance || '—'}</strong>
                         </span>
+                        <span className="px-2 py-0.5 rounded bg-emerald-950/60 text-emerald-300 border border-emerald-800/40">
+                          撐 <strong className="font-bold">{item.support || '—'}</strong>
+                        </span>
+                      </div>
+
+                      {/* 3. 策略分類 */}
+                      <span className="px-2 py-0.5 rounded-md bg-sky-500/10 text-sky-300 border border-sky-500/25 text-xs font-semibold shrink-0">
+                        {item.strategy}
+                      </span>
+
+                      {/* 4. 劇本內容 */}
+                      {scriptLines.length > 0 && (
+                        <div className="text-xs text-slate-300 leading-snug min-w-0 flex-1">
+                          {scriptLines.map((line, idx) => (
+                            <span key={idx} className="inline-block mr-3">
+                              {line}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 右側操作（走勢圖與版主快速編輯/刪除） */}
+                    {(item.chartUrl || isAdminMode) && (
+                      <div className="flex items-center gap-1 shrink-0 self-end lg:self-center">
                         {item.chartUrl && (
                           <button
                             type="button"
                             onClick={() => setPreviewChartItem(item)}
-                            title="查看盤後走勢圖"
-                            className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-semibold transition"
+                            title="查看走勢圖"
+                            className="flex items-center gap-1 px-2 py-1 rounded bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-[11px] font-semibold transition"
                           >
-                            <ImageIcon className="w-3.5 h-3.5" />
-                            <span>走勢圖</span>
+                            <ImageIcon className="w-3 h-3" />
+                            <span>圖</span>
                           </button>
                         )}
                         {isAdminMode && (
-                          <div className="flex items-center gap-0.5 pl-1 border-l border-slate-800">
+                          <>
                             <button
                               type="button"
                               onClick={() => {
@@ -2134,7 +2375,7 @@ export default function App() {
                                 setIsAddModalOpen(true);
                               }}
                               title="修改標的"
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-amber-300 hover:bg-slate-800 transition"
+                              className="p-1 rounded text-slate-400 hover:text-amber-300 hover:bg-slate-800 transition"
                             >
                               <Edit3 className="w-3.5 h-3.5" />
                             </button>
@@ -2142,42 +2383,14 @@ export default function App() {
                               type="button"
                               onClick={() => handleDeleteItem(item.id)}
                               title="刪除標的"
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-800 transition"
+                              className="p-1 rounded text-slate-400 hover:text-rose-400 hover:bg-slate-800 transition"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
-                          </div>
+                          </>
                         )}
                       </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2 font-mono">
-                      <div className="bg-rose-950/40 border border-rose-800/40 rounded-xl p-2.5">
-                        <div className="text-[11px] text-rose-300/80 mb-0.5">關鍵壓力位</div>
-                        <div className="text-sm font-bold text-rose-300">
-                          {item.resistance || '未設定'}
-                        </div>
-                      </div>
-                      <div className="bg-emerald-950/40 border border-emerald-800/40 rounded-xl p-2.5">
-                        <div className="text-[11px] text-emerald-300/80 mb-0.5">關鍵支撐位</div>
-                        <div className="text-sm font-bold text-emerald-300">
-                          {item.support || '未設定'}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="bg-slate-950/70 border border-slate-800/90 rounded-xl p-2.5 space-y-1">
-                      <div className="text-xs font-bold text-sky-300">
-                        策略：{item.strategy}
-                      </div>
-                      {item.note && (
-                        <div className="text-xs text-slate-400 leading-relaxed space-y-0.5">
-                          {splitScriptLines(item.note).map((line, idx) => (
-                            <div key={idx}>{line}</div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
+                    )}
                   </div>
                 );
               })}
@@ -2185,7 +2398,7 @@ export default function App() {
           ) : (
             <div className="space-y-3">
               {filteredItems.map((item) => {
-                const isShort = item.direction === 'SHORT';
+                const dirInfo = getDirectionDisplay(item);
                 const settled = getItemSettlement(item, costConfig);
                 const rrRatio =
                   item.slPercent > 0
@@ -2221,26 +2434,24 @@ export default function App() {
                           <button
                             type="button"
                             disabled={!isAdminMode}
-                            onClick={() =>
-                              handleQuickUpdateItem(item.id, {
-                                direction: isShort ? 'LONG' : 'SHORT'
-                              })
-                            }
-                            className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold border transition ${
-                              isShort
-                                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                                : 'bg-rose-500/15 text-rose-300 border-rose-500/30'
-                            }`}
+                            onClick={() => handleCycleDirection(item)}
+                            title={isAdminMode ? '點擊切換：偏空觀察 / 偏多觀察 / 多空皆可' : dirInfo.label}
+                            className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold border transition ${dirInfo.badgeClass}`}
                           >
-                            {isShort ? (
+                            {dirInfo.key === 'BOTH' ? (
+                              <>
+                                <ArrowLeftRight className="w-3.5 h-3.5" />
+                                多空皆可
+                              </>
+                            ) : dirInfo.key === 'SHORT' ? (
                               <>
                                 <ArrowDownRight className="w-3.5 h-3.5" />
-                                規劃做空
+                                偏空觀察
                               </>
                             ) : (
                               <>
                                 <ArrowUpRight className="w-3.5 h-3.5" />
-                                規劃做多
+                                偏多觀察
                               </>
                             )}
                           </button>
@@ -2994,6 +3205,7 @@ export default function App() {
                   ) : (
                     comprehensiveStats.executedRecords.map((rec) => {
                       const settled = getItemSettlement(rec, costConfig);
+                      const dirInfo = getDirectionDisplay(rec);
                       return (
                         <tr key={`${rec.date}-${rec.id}`} className="hover:bg-slate-800/40">
                           <td className="py-3 px-4 text-xs text-slate-400">{rec.date}</td>
@@ -3002,11 +3214,17 @@ export default function App() {
                             {rec.name}
                           </td>
                           <td className="py-3 px-4 font-sans text-xs">
-                            {rec.direction === 'SHORT' ? (
-                              <span className="text-emerald-400">做空</span>
-                            ) : (
-                              <span className="text-rose-400">做多</span>
-                            )}
+                            <span
+                              className={
+                                dirInfo.key === 'BOTH'
+                                  ? 'text-amber-300'
+                                  : dirInfo.key === 'SHORT'
+                                  ? 'text-emerald-400'
+                                  : 'text-rose-400'
+                              }
+                            >
+                              {dirInfo.label}
+                            </span>
                           </td>
                           <td className="py-3 px-4 text-right text-slate-200">
                             {rec.entryPrice}{' '}
@@ -3140,7 +3358,7 @@ export default function App() {
               <code className="text-amber-300">4916 事欣科 124 / 114 104.5</code>{' '}
               或無斜線如{' '}
               <code className="text-amber-300">1802 台玻 65.7 63-63.4 59.2</code>{' '}
-              皆可精準拆分），系統會自動辨識代碼、撐壓與策略。
+              皆可精準拆分），若同時含偏多與偏空劇本會自動標記為「多空皆可」。
             </p>
 
             <textarea
@@ -3354,10 +3572,18 @@ function StockFormModal({
   onSave
 }) {
   const [form, setForm] = useState(() => {
-    if (initialItem) return { lots: 1, chartUrl: '', ...initialItem };
+    if (initialItem) {
+      return {
+        lots: 1,
+        chartUrl: '',
+        ...initialItem,
+        directions: getNormalizedDirections(initialItem)
+      };
+    }
     return recalculateRiskLevels({
       code: '',
       name: '',
+      directions: ['SHORT'],
       direction: 'SHORT',
       resistance: '',
       support: '',
@@ -3382,6 +3608,24 @@ function StockFormModal({
 
   const handleFieldChange = (patch) => {
     setForm((prev) => recalculateRiskLevels({ ...prev, ...patch }));
+  };
+
+  // 複選切換偏多觀察 / 偏空觀察（至少保留一項）
+  const handleToggleDirectionOption = (targetDir) => {
+    const currentDirs = getNormalizedDirections(form);
+    let nextDirs;
+    if (currentDirs.includes(targetDir)) {
+      if (currentDirs.length <= 1) return;
+      nextDirs = currentDirs.filter((d) => d !== targetDir);
+    } else {
+      nextDirs = [...currentDirs, targetDir];
+    }
+    const nextPrimary =
+      nextDirs.includes('LONG') && !nextDirs.includes('SHORT') ? 'LONG' : 'SHORT';
+    handleFieldChange({
+      directions: nextDirs,
+      direction: nextPrimary
+    });
   };
 
   const handleCreateCustomStrategy = () => {
@@ -3422,6 +3666,8 @@ function StockFormModal({
     });
   };
 
+  const activeDirs = getNormalizedDirections(form);
+
   return (
     <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
       <form
@@ -3442,8 +3688,8 @@ function StockFormModal({
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div>
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+          <div className="sm:col-span-3">
             <label className="block text-xs text-slate-400 mb-1">股票代碼 *</label>
             <input
               required
@@ -3454,7 +3700,7 @@ function StockFormModal({
               className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm font-mono text-white focus:outline-none focus:border-amber-500"
             />
           </div>
-          <div>
+          <div className="sm:col-span-4">
             <label className="block text-xs text-slate-400 mb-1">股票名稱 *</label>
             <input
               required
@@ -3465,32 +3711,64 @@ function StockFormModal({
               className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500"
             />
           </div>
-          <div>
-            <label className="block text-xs text-slate-400 mb-1">操作方向</label>
+          <div className="sm:col-span-5">
+            <label className="block text-xs text-slate-400 mb-1">
+              偏多 / 偏空觀察（可複選）
+            </label>
             <div className="grid grid-cols-2 gap-1.5 bg-slate-950 p-1 rounded-xl border border-slate-700">
               <button
                 type="button"
-                onClick={() => handleFieldChange({ direction: 'SHORT' })}
-                className={`py-1.5 rounded-lg text-xs font-bold transition ${
-                  form.direction === 'SHORT'
-                    ? 'bg-emerald-500 text-slate-950'
+                onClick={() => handleToggleDirectionOption('LONG')}
+                className={`py-1.5 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1 ${
+                  activeDirs.includes('LONG')
+                    ? 'bg-rose-500 text-white shadow'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
-                做空 Short
+                {activeDirs.includes('LONG') && '✓ '}偏多觀察
               </button>
               <button
                 type="button"
-                onClick={() => handleFieldChange({ direction: 'LONG' })}
-                className={`py-1.5 rounded-lg text-xs font-bold transition ${
-                  form.direction === 'LONG'
-                    ? 'bg-rose-500 text-white'
+                onClick={() => handleToggleDirectionOption('SHORT')}
+                className={`py-1.5 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1 ${
+                  activeDirs.includes('SHORT')
+                    ? 'bg-emerald-500 text-slate-950 shadow'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
-                做多 Long
+                {activeDirs.includes('SHORT') && '✓ '}偏空觀察
               </button>
             </div>
+            {activeDirs.length === 2 && (
+              <div className="mt-1 flex items-center justify-between text-[11px] text-amber-300">
+                <span>已選：多空皆可</span>
+                <div className="flex items-center gap-1">
+                  <span>停損利基準：</span>
+                  <button
+                    type="button"
+                    onClick={() => handleFieldChange({ direction: 'LONG' })}
+                    className={`px-1.5 py-0.2 rounded ${
+                      form.direction === 'LONG'
+                        ? 'bg-rose-500/30 text-rose-200'
+                        : 'bg-slate-800 text-slate-400'
+                    }`}
+                  >
+                    多
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleFieldChange({ direction: 'SHORT' })}
+                    className={`px-1.5 py-0.2 rounded ${
+                      form.direction === 'SHORT'
+                        ? 'bg-emerald-500/30 text-emerald-200'
+                        : 'bg-slate-800 text-slate-400'
+                    }`}
+                  >
+                    空
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
