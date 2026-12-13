@@ -522,6 +522,11 @@ export default function App() {
 
         if (cloudData.store && typeof cloudData.store === 'object') {
           setStore(cloudData.store);
+          try {
+            localStorage.setItem('tw_daytrade_tracker_final_v1', JSON.stringify(cloudData.store));
+          } catch (e) {
+            console.error('Failed to cache cloud store', e);
+          }
         }
         if (Array.isArray(cloudData.strategies) && cloudData.strategies.length > 0) {
           setStrategies(cloudData.strategies);
@@ -536,7 +541,7 @@ export default function App() {
           setIncludeCost(cloudData.includeCost);
         }
 
-        setTimeout(() => setIsApplyingCloudSnapshot(false), 50);
+        setTimeout(() => setIsApplyingCloudSnapshot(false), 120);
       },
       (err) => {
         console.error('Firestore onSnapshot error:', err);
@@ -565,11 +570,15 @@ export default function App() {
         updatedBy: currentUser.email || currentUser.uid
       },
       { merge: true }
-    ).catch((err) => {
-      console.error('Failed to sync store to Firestore:', err);
-      setCloudSyncStatus('error');
-      showToast('雲端存檔被拒絕！請到 Firebase Firestore「規則」加入您的版主信箱並按發佈');
-    });
+    )
+      .then(() => {
+        setCloudSyncStatus('synced');
+      })
+      .catch((err) => {
+        console.error('Failed to sync store to Firestore:', err);
+        setCloudSyncStatus('error');
+        showToast('雲端同步失敗，請確認已登入版主 Google 帳號');
+      });
   }, [store, currentUser, isAuthorizedAdmin, hasLoadedCloudOnce, isApplyingCloudSnapshot]);
 
   useEffect(() => {
