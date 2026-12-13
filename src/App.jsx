@@ -451,6 +451,7 @@ export default function App() {
   // Firebase 登入狀態與雲端同步狀態
   const [currentUser, setCurrentUser] = useState(null);
   const [cloudSyncStatus, setCloudSyncStatus] = useState('connecting'); // 'connecting' | 'synced' | 'error'
+  const [hasLoadedCloudOnce, setHasLoadedCloudOnce] = useState(false);
   const [isApplyingCloudSnapshot, setIsApplyingCloudSnapshot] = useState(false);
 
   // 兩大主分頁：'WATCHLIST' (每日標的清單) | 'STATS' (績效表統計)
@@ -514,6 +515,7 @@ export default function App() {
       CLOUD_DOC_REF,
       (snapshot) => {
         setCloudSyncStatus('synced');
+        setHasLoadedCloudOnce(true);
         if (!snapshot.exists()) return;
         const cloudData = snapshot.data();
         setIsApplyingCloudSnapshot(true);
@@ -554,7 +556,7 @@ export default function App() {
       console.error('Failed to save store', e);
     }
 
-    if (!currentUser || isApplyingCloudSnapshot) return;
+    if (!currentUser || !hasLoadedCloudOnce || isApplyingCloudSnapshot) return;
     setDoc(
       CLOUD_DOC_REF,
       {
@@ -565,9 +567,10 @@ export default function App() {
       { merge: true }
     ).catch((err) => {
       console.error('Failed to sync store to Firestore:', err);
-      showToast('雲端同步失敗，請檢查 Firestore 安全規則是否允許您的帳號寫入');
+      setCloudSyncStatus('error');
+      showToast('雲端存檔被拒絕！請到 Firebase Firestore「規則」加入您的版主信箱並按發佈');
     });
-  }, [store, currentUser, isAuthorizedAdmin, isApplyingCloudSnapshot]);
+  }, [store, currentUser, isAuthorizedAdmin, hasLoadedCloudOnce, isApplyingCloudSnapshot]);
 
   useEffect(() => {
     if (!isAuthorizedAdmin) return;
@@ -577,7 +580,7 @@ export default function App() {
       console.error('Failed to save strategies', e);
     }
 
-    if (!currentUser || isApplyingCloudSnapshot) return;
+    if (!currentUser || !hasLoadedCloudOnce || isApplyingCloudSnapshot) return;
     setDoc(
       CLOUD_DOC_REF,
       {
@@ -586,7 +589,7 @@ export default function App() {
       },
       { merge: true }
     ).catch((err) => console.error('Failed to sync strategies:', err));
-  }, [strategies, currentUser, isAuthorizedAdmin, isApplyingCloudSnapshot]);
+  }, [strategies, currentUser, isAuthorizedAdmin, hasLoadedCloudOnce, isApplyingCloudSnapshot]);
 
   useEffect(() => {
     if (!isAuthorizedAdmin) return;
@@ -597,7 +600,7 @@ export default function App() {
       console.error('Failed to save fee/tax config', e);
     }
 
-    if (!currentUser || isApplyingCloudSnapshot) return;
+    if (!currentUser || !hasLoadedCloudOnce || isApplyingCloudSnapshot) return;
     setDoc(
       CLOUD_DOC_REF,
       {
@@ -608,7 +611,7 @@ export default function App() {
       },
       { merge: true }
     ).catch((err) => console.error('Failed to sync cost config:', err));
-  }, [feeDiscountInput, taxRatePct, includeCost, currentUser, isAuthorizedAdmin, isApplyingCloudSnapshot]);
+  }, [feeDiscountInput, taxRatePct, includeCost, currentUser, isAuthorizedAdmin, hasLoadedCloudOnce, isApplyingCloudSnapshot]);
 
   const showToast = (msg) => {
     setToastMsg(msg);
