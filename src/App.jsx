@@ -32,7 +32,8 @@ import {
   LogOut,
   Cloud,
   Image as ImageIcon,
-  ExternalLink
+  ExternalLink,
+  Download
 } from 'lucide-react';
 import { initializeApp } from 'firebase/app';
 import {
@@ -442,7 +443,6 @@ export default function App() {
   const [passcodeError, setPasscodeError] = useState('');
 
   const [currentUser, setCurrentUser] = useState(null);
-  const [authReady, setAuthReady] = useState(false);
   const [cloudSyncStatus, setCloudSyncStatus] = useState('connecting');
   const [lastErrorDetail, setLastErrorDetail] = useState('');
   const [quotaExceededToday, setQuotaExceededToday] = useState(false);
@@ -535,10 +535,83 @@ export default function App() {
     }
   }, []);
 
+  // 監聽 Firebase Auth 登入狀態
+  useEffect(() => {
+    const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
+      setCurrentUser(user);
+      if (user) {
+        setManualReadOnlyPreview(false);
+      }
+    });
+    return () => unsubscribeAuth();
+  }, []);
+
+  // 監聽 Firestore 雲端文件即時快照（純接收，不反向觸發寫入）
+  useEffect(() => {
+    const unsubscribeDoc = onSnapshot(
+      CLOUD_DOC_REF,
+      (snapshot) => {
+        setCloudSyncStatus((prev) => (prev === 'quota' ? 'quota' : 'synced'));
+        if (!snapshot.exists()) return;
+        const cloudData = snapshot.data();
+
+        // 若本地尚有未送出的較新操作，先不覆蓋本地畫面
+        if (localMutationSeqRef.current > lastSyncedSeqRef.current) {
+          return;
+        }
+
+        if (cloudData.store && typeof cloudData.store === 'object') {
+          setStore(cloudData.store);
+          try {
+            localStorage.setItem(
+              'tw_daytrade_tracker_final_v1',
+              JSON.stringify(cloudData.store)
+            );
+          } catch (e) {
+            console.error(e);
+          }
+        }
+        if (Array.isArray(cloudData.strategies) && cloudData.strategies.length > 0) {
+          setStrategies(cloudData.strategies);
+        }
+        if (typeof cloudData.feeDiscountInput === 'string') {
+          setFeeDiscountInput(cloudData.feeDiscountInput);
+        }
+        if (typeof cloudData.taxRatePct === 'number') {
+          setTaxRatePct(cloudData.taxRatePct);
+        }
+        if (typeof cloudData.includeCost === 'boolean') {
+          setIncludeCost(cloudData.includeCost);
+        }
+      },
+      (err) => {
+        console.error('Firestore onSnapshot error:', err);
+        const isQuota =
+          err?.code === 'resource-exhausted' ||
+          String(err?.message || '').toLowerCase().includes('quota');
+        if (isQuota) {
+          setQuotaExceededToday(true);
+          setCloudSyncStatus('quota');
+          setLastErrorDetail(
+            '[resource-exhausted] 今日 Firestore 免費額度已達上限，資料已安全保存在本機，明日配額重置後自動恢復同步。'
+          );
+        } else {
+          setCloudSyncStatus('error');
+        }
+      }
+    );
+
+    return () => unsubscribeDoc();
+  }, []);
+
   const executeCloudWrite = useCallback(
     async (explicitPayload = null) => {
       const payload = explicitPayload || latestPayloadRef.current;
       saveLocalCache(payload);
+
+      if (quotaExceededToday && explicitPayload === null) {
+        return false;
+      }
 
       const activeUser = auth.currentUser || currentUser;
       const whitelistLower = ADMIN_EMAILS.map((e) =>
@@ -597,7 +670,9 @@ export default function App() {
             '[resource-exhausted] 今日 Firestore 免費寫入配額已達上限（20,000次/天），資料已安全保存在本機，明日配額重置後即可恢復雲端寫入。'
           );
           setCloudSyncStatus('quota');
-          showToast('今日雲端寫入配額已滿，已先安全保存在本機');
+          if (!quotaExceededToday) {
+            showToast('今日雲端寫入配額已滿，已改為本機安全保存');
+          }
         } else {
           const msgText = `${errCode ? `[${errCode}] ` : ''}${
             err?.message || '寫入權限或網路異常'
@@ -611,10 +686,10 @@ export default function App() {
         isSavingRef.current = false;
       }
     },
-    [currentUser, saveLocalCache, showToast]
+    [currentUser, quotaExceededToday, saveLocalCache, showToast]
   );
 
-  // 排程寫入：合併 600ms 內的連續操作為單一次寫入，避免打爆每日配額
+  // 排程寫入：合併 1200ms 內的連續操作為單一次寫入，節省 Firestore 每日配額
   const scheduleCloudSync = useCallback(
     (overridePatch = {}, immediate = false) => {
       const merged = {
@@ -630,119 +705,40 @@ export default function App() {
         debounceTimerRef.current = null;
       }
 
+      if (quotaExceededToday) {
+        return Promise.resolve(false);
+      }
+
       if (immediate) {
         return executeCloudWrite(merged);
       }
 
       debounceTimerRef.current = setTimeout(() => {
         executeCloudWrite(latestPayloadRef.current);
-      }, 600);
+      }, 1200);
       return Promise.resolve(true);
     },
-    [executeCloudWrite, saveLocalCache]
+    [executeCloudWrite, quotaExceededToday, saveLocalCache]
   );
 
-  useEffect(() => {
-    return () => {
-      if (debounceTimerRef.current) {
-        clearTimeout(debounceTimerRef.current);
-      }
-    };
-  }, []);
-
-  useEffect(() => {
-    const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
-      setCurrentUser(user);
-      setAuthReady(true);
-      if (user) {
-        setManualReadOnlyPreview(false);
-      }
-    });
-    return () => unsubscribeAuth();
-  }, []);
-
-  // 僅接收雲端變更並更新畫面，絕不在此處反向呼叫 setDoc（杜絕無限迴圈）
-  useEffect(() => {
-    const unsubscribeDoc = onSnapshot(
-      CLOUD_DOC_REF,
-      (snapshot) => {
-        if (!snapshot.exists()) {
-          setCloudSyncStatus((prev) =>
-            prev === 'quota' || prev === 'error' ? prev : 'synced'
-          );
-          return;
-        }
-        const cloudData = snapshot.data();
-        const incomingSeq =
-          typeof cloudData.mutationSeq === 'number' ? cloudData.mutationSeq : 0;
-
-        // 若本地有尚未同步的新操作，先保留本地畫面不回滾
-        if (
-          isSavingRef.current ||
-          debounceTimerRef.current ||
-          localMutationSeqRef.current > lastSyncedSeqRef.current
-        ) {
-          return;
-        }
-
-        lastSyncedSeqRef.current = Math.max(lastSyncedSeqRef.current, incomingSeq);
-        setQuotaExceededToday(false);
-        setLastErrorDetail('');
-        setCloudSyncStatus('synced');
-
-        if (cloudData.store && typeof cloudData.store === 'object') {
-          setStore(cloudData.store);
-          latestPayloadRef.current.store = cloudData.store;
-          try {
-            localStorage.setItem(
-              'tw_daytrade_tracker_final_v1',
-              JSON.stringify(cloudData.store)
-            );
-          } catch (e) {
-            console.error(e);
-          }
-        }
-        if (
-          Array.isArray(cloudData.strategies) &&
-          cloudData.strategies.length > 0
-        ) {
-          setStrategies(cloudData.strategies);
-          latestPayloadRef.current.strategies = cloudData.strategies;
-        }
-        if (typeof cloudData.feeDiscountInput === 'string') {
-          setFeeDiscountInput(cloudData.feeDiscountInput);
-          latestPayloadRef.current.feeDiscountInput = cloudData.feeDiscountInput;
-        }
-        if (typeof cloudData.taxRatePct === 'number') {
-          setTaxRatePct(cloudData.taxRatePct);
-          latestPayloadRef.current.taxRatePct = cloudData.taxRatePct;
-        }
-        if (typeof cloudData.includeCost === 'boolean') {
-          setIncludeCost(cloudData.includeCost);
-          latestPayloadRef.current.includeCost = cloudData.includeCost;
-        }
-      },
-      (err) => {
-        console.error('Firestore onSnapshot error:', err);
-        const errCode = err?.code || '';
-        const isQuotaErr =
-          errCode === 'resource-exhausted' ||
-          String(err?.message || '').toLowerCase().includes('quota');
-        if (isQuotaErr) {
-          setQuotaExceededToday(true);
-          setLastErrorDetail(
-            '[resource-exhausted] 今日 Firestore 免費讀取/寫入配額已達上限，目前顯示本機快取資料。'
-          );
-          setCloudSyncStatus('quota');
-        } else {
-          setLastErrorDetail(`${errCode ? `[${errCode}] ` : ''}${err?.message || '雲端連線異常'}`);
-          setCloudSyncStatus('error');
-        }
-      }
-    );
-
-    return () => unsubscribeDoc();
-  }, []);
+  const handleExportLocalBackup = () => {
+    try {
+      const blob = new Blob(
+        [JSON.stringify(latestPayloadRef.current, null, 2)],
+        { type: 'application/json' }
+      );
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `daytrade-backup-${todayStr}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('已下載本機備份檔 (.json)');
+    } catch (e) {
+      console.error(e);
+      showToast('匯出備份失敗');
+    }
+  };
 
   const handleUnlockPasscode = (e) => {
     e.preventDefault();
@@ -754,7 +750,7 @@ export default function App() {
       } catch (err) {
         console.error(err);
       }
-      showToast('群組暗號驗證成功');
+      showToast('群組暗號驗證成功，已進入當沖規劃表');
     } else {
       setPasscodeError('群組暗號錯誤，請向群組版主索取最新暗號');
     }
@@ -1413,18 +1409,29 @@ export default function App() {
       {lastErrorDetail && isAuthorizedAdmin && (
         <div className="bg-rose-950/90 border-b border-rose-700/70 text-rose-200 px-4 py-2 text-xs font-mono flex items-center justify-between gap-2">
           <span>{lastErrorDetail}</span>
-          {!quotaExceededToday && (
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => executeCloudWrite(latestPayloadRef.current)}
-              className="px-2.5 py-1 rounded bg-rose-500/30 hover:bg-rose-500/40 text-white font-sans font-bold shrink-0"
+              onClick={handleExportLocalBackup}
+              className="flex items-center gap-1 px-2.5 py-1 rounded bg-amber-500/25 hover:bg-amber-500/35 text-amber-200 font-sans font-bold"
             >
-              重試同步
+              <Download className="w-3.5 h-3.5" />
+              下載本機備份
             </button>
-          )}
+            {!quotaExceededToday && (
+              <button
+                type="button"
+                onClick={() => executeCloudWrite(latestPayloadRef.current)}
+                className="px-2.5 py-1 rounded bg-rose-500/30 hover:bg-rose-500/40 text-white font-sans font-bold"
+              >
+                重試同步
+              </button>
+            )}
+          </div>
         </div>
       )}
 
+      {/* 頂部導覽與全域設定列 */}
       <header className="sticky top-0 z-30 bg-slate-950/90 backdrop-blur-md border-b border-slate-800/90">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
           <div className="flex items-center justify-between">
@@ -1437,7 +1444,7 @@ export default function App() {
                   <h1 className="text-base sm:text-lg font-extrabold tracking-tight text-white">
                     台股當沖規劃與盤後績效表
                   </h1>
-                  {authReady && !isAdminMode && (
+                  {!isAdminMode && (
                     <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-sky-500/20 text-sky-300 border border-sky-500/30">
                       群友唯讀預覽
                     </span>
@@ -1451,14 +1458,15 @@ export default function App() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {/* 交易成本設定列 */}
             <div className="flex flex-wrap items-center bg-slate-900 border border-slate-700/80 rounded-xl px-2.5 py-1.5 gap-2">
               <button
                 type="button"
                 disabled={!isAdminMode}
                 onClick={() => {
-                  const nextVal = !includeCost;
-                  setIncludeCost(nextVal);
-                  scheduleCloudSync({ includeCost: nextVal }, true);
+                  const next = !includeCost;
+                  setIncludeCost(next);
+                  scheduleCloudSync({ includeCost: next }, true);
                 }}
                 className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-bold border transition ${
                   includeCost
@@ -1506,6 +1514,7 @@ export default function App() {
               </span>
             </div>
 
+            {/* 交易日期選擇器 */}
             <div className="flex items-center gap-1.5 bg-slate-900 border border-slate-700/80 rounded-xl px-3 py-1.5">
               <Calendar className="w-4 h-4 text-amber-400 shrink-0" />
               <input
@@ -1579,26 +1588,32 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => executeCloudWrite(latestPayloadRef.current)}
+              onClick={handleExportLocalBackup}
+              title="下載本機 JSON 備份檔"
+              className="flex items-center gap-1 px-2.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-slate-300 transition"
+            >
+              <Download className="w-3.5 h-3.5 text-amber-400" />
+              <span className="hidden md:inline">備份</span>
+            </button>
+
+            <div
               title={
                 cloudSyncStatus === 'synced'
                   ? '已連線 Firestore，群組畫面即時同步中'
-                  : cloudSyncStatus === 'saving'
-                  ? '正在寫入雲端資料庫...'
                   : cloudSyncStatus === 'quota'
-                  ? '今日免費寫入配額已滿，資料已保存在本機'
+                  ? '今日 Firestore 免費寫入配額已滿，已先安全存於本機'
+                  : cloudSyncStatus === 'saving'
+                  ? '正在儲存至雲端...'
                   : cloudSyncStatus === 'error'
-                  ? '雲端連線異常，點擊重試同步'
+                  ? '雲端連線異常，請檢查 Firestore 規則'
                   : '正在連接雲端資料庫...'
               }
-              className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-[11px] font-mono transition"
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-[11px] font-mono"
             >
               <Cloud
                 className={`w-3.5 h-3.5 ${
                   cloudSyncStatus === 'synced'
                     ? 'text-emerald-400'
-                    : cloudSyncStatus === 'saving'
-                    ? 'text-sky-400 animate-spin'
                     : cloudSyncStatus === 'quota'
                     ? 'text-amber-400'
                     : cloudSyncStatus === 'error'
@@ -1610,8 +1625,6 @@ export default function App() {
                 className={
                   cloudSyncStatus === 'synced'
                     ? 'text-emerald-300'
-                    : cloudSyncStatus === 'saving'
-                    ? 'text-sky-300'
                     : cloudSyncStatus === 'quota'
                     ? 'text-amber-300'
                     : cloudSyncStatus === 'error'
@@ -1621,18 +1634,19 @@ export default function App() {
               >
                 {cloudSyncStatus === 'synced'
                   ? '即時同步'
+                  : cloudSyncStatus === 'quota'
+                  ? '本機保存'
                   : cloudSyncStatus === 'saving'
                   ? '儲存中'
-                  : cloudSyncStatus === 'quota'
-                  ? '本機已存'
                   : cloudSyncStatus === 'error'
-                  ? '寫入失敗'
+                  ? '連線異常'
                   : '連線中'}
               </span>
-            </button>
+            </div>
           </div>
         </div>
 
+        {/* 主分頁導覽列 */}
         <div className="max-w-7xl mx-auto px-4 sm:px-6 border-t border-slate-800/60 bg-slate-900/40">
           <nav className="flex items-center justify-between">
             <div className="flex items-center gap-2 py-2">
@@ -1680,6 +1694,7 @@ export default function App() {
         </div>
       </header>
 
+      {/* 分頁一：每日標的清單 */}
       {activeTab === 'WATCHLIST' && (
         <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-5 space-y-5">
           <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 bg-slate-900/80 border border-slate-800 rounded-2xl p-3.5">
@@ -2597,6 +2612,7 @@ export default function App() {
         </main>
       )}
 
+      {/* 分頁二：績效表統計 */}
       {activeTab === 'STATS' && (
         <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-900/80 border border-slate-800 p-4 rounded-2xl">
@@ -3015,6 +3031,7 @@ export default function App() {
         </main>
       )}
 
+      {/* Modal 1: 手動新增 / 詳細編輯標的 */}
       {isAddModalOpen && isAdminMode && (
         <StockFormModal
           initialItem={editingItem}
@@ -3029,6 +3046,7 @@ export default function App() {
         />
       )}
 
+      {/* Modal 3: 策略分類管理 */}
       {isStrategyModalOpen && isAdminMode && (
         <StrategyManagerModal
           strategies={strategies}
@@ -3039,6 +3057,7 @@ export default function App() {
         />
       )}
 
+      {/* Modal 4: 盤後走勢圖預覽視窗 */}
       {previewChartItem && (
         <ChartPreviewModal
           item={previewChartItem}
@@ -3046,6 +3065,7 @@ export default function App() {
         />
       )}
 
+      {/* Modal 2: 貼上 LINE 劇本一鍵解析匯入 */}
       {isPasteModalOpen && isAdminMode && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-xl w-full p-5 sm:p-6 shadow-2xl space-y-4">
