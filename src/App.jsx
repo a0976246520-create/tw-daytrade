@@ -32,7 +32,9 @@ import {
   Settings2,
   LogIn,
   LogOut,
-  Cloud
+  Cloud,
+  Image as ImageIcon,
+  ExternalLink
 } from 'lucide-react';
 import { initializeApp } from 'firebase/app';
 import {
@@ -100,6 +102,47 @@ const splitScriptLines = (noteText) => {
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean);
+};
+
+// 將外部圖床 / TradingView / Google Drive 連結轉換為可直接預覽的圖片網址
+const resolveChartPreviewUrl = (rawUrl) => {
+  const url = String(rawUrl || '').trim();
+  if (!url) return { type: 'NONE', src: '', original: '' };
+
+  // Google Drive 分享連結轉換 (/file/d/FILE_ID/view -> lh3.googleusercontent.com/d/FILE_ID)
+  const driveFileMatch = url.match(/drive\.google\.com\/file\/d\/([^/]+)/);
+  if (driveFileMatch && driveFileMatch[1]) {
+    return {
+      type: 'IMAGE',
+      src: `https://lh3.googleusercontent.com/d/${driveFileMatch[1]}`,
+      original: url
+    };
+  }
+  const driveOpenMatch = url.match(/drive\.google\.com\/open\?id=([^&]+)/);
+  if (driveOpenMatch && driveOpenMatch[1]) {
+    return {
+      type: 'IMAGE',
+      src: `https://lh3.googleusercontent.com/d/${driveOpenMatch[1]}`,
+      original: url
+    };
+  }
+
+  // TradingView Snapshot 分享頁面連結 (https://www.tradingview.com/x/XXXX/)
+  const tvSnapMatch = url.match(/^https?:\/\/(?:www\.)?tradingview\.com\/x\/([a-zA-Z0-9]+)\/?$/);
+  if (tvSnapMatch && tvSnapMatch[1]) {
+    const id = tvSnapMatch[1];
+    return {
+      type: 'IMAGE',
+      src: `https://s3.tradingview.com/snapshots/${id[0].toLowerCase()}/${id}.png`,
+      original: url
+    };
+  }
+
+  return {
+    type: 'IMAGE',
+    src: url,
+    original: url
+  };
 };
 
 // 取得日期字串 YYYY-MM-DD
@@ -450,6 +493,7 @@ export default function App() {
   const [isPasteModalOpen, setIsPasteModalOpen] = useState(false);
   const [isStrategyModalOpen, setIsStrategyModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
+  const [previewChartItem, setPreviewChartItem] = useState(null);
   const [pasteText, setPasteText] = useState('');
   const [toastMsg, setToastMsg] = useState(null);
 
@@ -1800,6 +1844,17 @@ export default function App() {
                         >
                           {isShort ? '偏空規劃' : '偏多規劃'}
                         </span>
+                        {item.chartUrl && (
+                          <button
+                            type="button"
+                            onClick={() => setPreviewChartItem(item)}
+                            title="查看盤後走勢圖"
+                            className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-semibold transition"
+                          >
+                            <ImageIcon className="w-3.5 h-3.5" />
+                            <span>走勢圖</span>
+                          </button>
+                        )}
                         {isAdminMode && (
                           <div className="flex items-center gap-0.5 pl-1 border-l border-slate-800">
                             <button
@@ -1928,18 +1983,15 @@ export default function App() {
                           <span className="px-2 py-1 rounded-md bg-emerald-950/60 text-emerald-300 border border-emerald-800/40">
                             支撐：{item.support || '未設'}
                           </span>
-                        </div>
-
-                        <div className="text-xs text-slate-400 space-y-1">
-                          <div className="font-semibold text-sky-300">
-                            策略：{item.strategy}
-                          </div>
-                          {item.note && (
-                            <div className="text-slate-300 space-y-0.5 leading-relaxed">
-                              {splitScriptLines(item.note).map((line, idx) => (
-                                <div key={idx}>{line}</div>
-                              ))}
-                            </div>
+                          {item.chartUrl && (
+                            <button
+                              type="button"
+                              onClick={() => setPreviewChartItem(item)}
+                              className="font-sans flex items-center gap-1 px-2.5 py-1 rounded-md bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/35 font-semibold transition"
+                            >
+                              <ImageIcon className="w-3.5 h-3.5" />
+                              盤後走勢圖
+                            </button>
                           )}
                         </div>
                       </div>
@@ -2762,6 +2814,14 @@ export default function App() {
         />
       )}
 
+      {/* Modal 4: 盤後走勢圖預覽視窗 */}
+      {previewChartItem && (
+        <ChartPreviewModal
+          item={previewChartItem}
+          onClose={() => setPreviewChartItem(null)}
+        />
+      )}
+
       {/* Modal 2: 貼上 LINE 劇本一鍵解析匯入 */}
       {isPasteModalOpen && isAdminMode && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
@@ -2922,7 +2982,7 @@ function StockFormModal({
   onSave
 }) {
   const [form, setForm] = useState(() => {
-    if (initialItem) return { lots: 1, ...initialItem };
+    if (initialItem) return { lots: 1, chartUrl: '', ...initialItem };
     return recalculateRiskLevels({
       code: '',
       name: '',
@@ -2931,6 +2991,7 @@ function StockFormModal({
       support: '',
       strategy: strategies[0] || DEFAULT_STRATEGIES[0],
       note: '',
+      chartUrl: '',
       entryPrice: '',
       lots: 1,
       slMode: 'PERCENT',
@@ -3375,6 +3436,20 @@ function StockFormModal({
           </div>
         </div>
 
+        <div>
+          <label className="block text-xs text-sky-300 mb-1 flex items-center gap-1.5">
+            <ImageIcon className="w-3.5 h-3.5" />
+            盤後走勢圖連結 (選填・支援 TradingView Snapshot / Imgur / Google 雲端硬碟連結)
+          </label>
+          <input
+            type="url"
+            placeholder="例如: https://www.tradingview.com/x/xxxx/ 或 https://i.imgur.com/xxxx.png"
+            value={form.chartUrl || ''}
+            onChange={(e) => handleFieldChange({ chartUrl: e.target.value })}
+            className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs sm:text-sm font-mono text-sky-200 focus:outline-none focus:border-sky-500"
+          />
+        </div>
+
         <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
           <button
             type="button"
@@ -3391,6 +3466,80 @@ function StockFormModal({
           </button>
         </div>
       </form>
+    </div>
+  );
+}
+
+// 盤後走勢圖預覽 Modal 元件
+function ChartPreviewModal({ item, onClose }) {
+  const [imgLoadFailed, setImgLoadFailed] = useState(false);
+  const resolved = useMemo(() => resolveChartPreviewUrl(item?.chartUrl), [item?.chartUrl]);
+
+  return (
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-slate-900 border border-slate-700 rounded-2xl max-w-4xl w-full p-4 sm:p-5 shadow-2xl space-y-3"
+      >
+        <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="font-mono text-sm sm:text-base font-bold text-amber-300 bg-amber-500/10 px-2 py-0.5 rounded-lg border border-amber-500/20">
+              {item.code}
+            </span>
+            <h3 className="text-base sm:text-lg font-bold text-white truncate">
+              {item.name} — 盤後走勢圖覆盤
+            </h3>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <a
+              href={resolved.original}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-semibold transition"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span>開新分頁檢視原圖</span>
+            </a>
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+
+        <div className="bg-slate-950 border border-slate-800 rounded-xl overflow-hidden flex items-center justify-center min-h-[260px] max-h-[75vh]">
+          {!imgLoadFailed ? (
+            <img
+              src={resolved.src}
+              alt={`${item.code} ${item.name} 盤後走勢圖`}
+              onError={() => setImgLoadFailed(true)}
+              className="max-w-full max-h-[72vh] object-contain"
+            />
+          ) : (
+            <div className="p-8 text-center space-y-3">
+              <p className="text-sm text-slate-300">
+                此連結為外部網頁格式（或需開啟雲端權限），無法直接內嵌顯示縮圖。
+              </p>
+              <a
+                href={resolved.original}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold transition"
+              >
+                <ExternalLink className="w-4 h-4" />
+                點此直接開啟走勢圖連結
+              </a>
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
