@@ -53,7 +53,20 @@ const SUPABASE_ANON_KEY = 'sb_publishable_qUYlpMcZnA8TYZ2pCBv3xg_charTruZ';
 const WORKSPACE_TABLE = 'daytrade_workspace';
 const WORKSPACE_ID = 'shared_workspace';
 const SUPABASE_SESSION_STORAGE_KEY = 'tw_daytrade_supabase_session_v1';
-
+// 取得最近一個交易日（週六、週日自動對齊週五，平日帶入當日）
+function getDefaultTradingDateStr() {
+  const now = new Date();
+  const day = now.getDay(); // 0 = 週日, 6 = 週六
+  if (day === 0) {
+    now.setDate(now.getDate() - 2);
+  } else if (day === 6) {
+    now.setDate(now.getDate() - 1);
+  }
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
 // 原生 Supabase Auth & PostgREST 輕量客戶端 (免安裝 @supabase/supabase-js 即可在任何環境編譯)
 const supabaseRest = {
   getStoredSession() {
@@ -205,6 +218,14 @@ const getDirectionDisplay = (item) => {
   const dirs = getNormalizedDirections(item);
   const hasLong = dirs.includes('LONG');
   const hasShort = dirs.includes('SHORT');
+  if (hasLong && hasShort) {
+    return {
+      key: 'BOTH',
+      label: '多空皆可',
+      shortLabel: '多空',
+      badgeClass: 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+    };
+  }
   if (hasLong) {
     return {
       key: 'LONG',
@@ -631,7 +652,7 @@ export default function App() {
   const [manualReadOnlyPreview, setManualReadOnlyPreview] = useState(false);
   const isAdminMode = isAuthorizedAdmin && !manualReadOnlyPreview;
 
-  const [selectedDate, setSelectedDate] = useState(todayStr);
+  const [selectedDate, setSelectedDate] = useState(() => getDefaultTradingDateStr());
 
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [directionFilter, setDirectionFilter] = useState('ALL');
@@ -2290,100 +2311,139 @@ export default function App() {
           ) : viewMode === 'LEVELS' ? (
             /* 撐壓簡易條列檢視：緊湊單畫面一目了然（僅顯示標的、偏多/偏空、撐壓、策略、劇本） */
             <div className="bg-slate-900/95 border border-slate-800 rounded-2xl overflow-hidden shadow-lg divide-y divide-slate-800/80">
-              {filteredItems.map((item) => {
-                const dirInfo = getDirectionDisplay(item);
-                const scriptLines = splitScriptLines(item.note);
-                return (
-                  <div
-                    key={item.id}
-                    className="px-3.5 py-2.5 hover:bg-slate-800/40 transition flex flex-col lg:flex-row lg:items-center justify-between gap-2"
-                  >
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-w-0 flex-1">
-                      {/* 1. 標的代號 + 名稱 + 偏多/偏空觀察 */}
-                      <div className="flex items-center gap-1.5 shrink-0 min-w-[165px]">
-                        <span className="font-mono text-xs sm:text-sm font-bold text-amber-300 bg-amber-500/10 px-1.5 py-0.5 rounded border border-amber-500/25">
-                          {item.code}
-                        </span>
-                        <span className="text-sm font-bold text-white truncate max-w-[84px]">
-                          {item.name}
-                        </span>
-                        <span
-                          className={`px-1.5 py-0.5 rounded text-[11px] font-bold border ${dirInfo.badgeClass}`}
-                        >
-                          {dirInfo.label}
-                        </span>
-                      </div>
-
-                      {/* 2. 撐壓價位 */}
-                      <div className="flex items-center gap-1.5 font-mono text-xs shrink-0">
-                        <span className="px-2 py-0.5 rounded bg-rose-950/60 text-rose-300 border border-rose-800/40">
-                          壓 <strong className="font-bold">{item.resistance || '—'}</strong>
-                        </span>
-                        <span className="px-2 py-0.5 rounded bg-emerald-950/60 text-emerald-300 border border-emerald-800/40">
-                          撐 <strong className="font-bold">{item.support || '—'}</strong>
-                        </span>
-                      </div>
-
-                      {/* 3. 策略分類 */}
-                      <span className="px-2 py-0.5 rounded-md bg-sky-500/10 text-sky-300 border border-sky-500/25 text-xs font-semibold shrink-0">
-                        {item.strategy}
-                      </span>
-
-                      {/* 4. 劇本內容 */}
-                      {scriptLines.length > 0 && (
-                        <div className="text-xs text-slate-300 leading-snug min-w-0 flex-1">
-                          {scriptLines.map((line, idx) => (
-                            <span key={idx} className="inline-block mr-3">
-                              {line}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* 右側操作（走勢圖與版主快速編輯/刪除） */}
-                    {(item.chartUrl || isAdminMode) && (
-                      <div className="flex items-center gap-1 shrink-0 self-end lg:self-center">
-                        {item.chartUrl && (
-                          <button
-                            type="button"
-                            onClick={() => setPreviewChartItem(item)}
-                            title="查看走勢圖"
-                            className="flex items-center gap-1 px-2 py-1 rounded bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-[11px] font-semibold transition"
-                          >
-                            <ImageIcon className="w-3 h-3" />
-                            <span>圖</span>
-                          </button>
-                        )}
-                        {isAdminMode && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingItem(item);
-                                setIsAddModalOpen(true);
-                              }}
-                              title="修改標的"
-                              className="p-1 rounded text-slate-400 hover:text-amber-300 hover:bg-slate-800 transition"
-                            >
-                              <Edit3 className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteItem(item.id)}
-                              title="刪除標的"
-                              className="p-1 rounded text-slate-400 hover:text-rose-400 hover:bg-slate-800 transition"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+  {filteredItems.map((item) => {
+    const dirInfo = getDirectionDisplay(item);
+    return (
+      <div
+        key={item.id}
+        className="px-3.5 py-2.5 hover:bg-slate-800/40 transition flex flex-col lg:flex-row lg:items-center justify-between gap-2 lg:gap-3"
+      >
+        {/* 主體區：手機版分三層緊湊排列，電腦版(lg:)維持單行橫向檢視 */}
+        <div className="flex flex-col lg:flex-row lg:items-center gap-1.5 lg:gap-3 min-w-0 flex-1">
+          
+          {/* 第 1 層（手機版）：代碼 + 名稱 + 方向標籤 + 手機版走勢圖/編輯/刪除 */}
+          <div className="flex items-center justify-between gap-2 shrink-0 lg:min-w-[165px]">
+            <div className="flex items-center gap-1.5">
+              <span className="font-mono text-xs sm:text-sm font-bold text-amber-300 bg-amber-500/10 px-1.5 py-0.5 rounded border border-amber-500/25">
+                {item.code}
+              </span>
+              <span className="text-sm font-bold text-white whitespace-nowrap">
+                {item.name}
+              </span>
+              <span
+                className={`px-1.5 py-0.5 rounded text-[11px] font-bold border whitespace-nowrap ${dirInfo.badgeClass}`}
+              >
+                {dirInfo.label}
+              </span>
             </div>
+
+            {/* 手機版專屬右側操作鈕（電腦版隱藏） */}
+            {(item.chartUrl || isAdminMode) && (
+              <div className="flex lg:hidden items-center gap-1 shrink-0">
+                {item.chartUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setPreviewChartItem(item)}
+                    title="查看走勢圖"
+                    className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30 text-[11px] font-semibold"
+                  >
+                    <ImageIcon className="w-3 h-3" />
+                    <span>圖</span>
+                  </button>
+                )}
+                {isAdminMode && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingItem(item);
+                        setIsAddModalOpen(true);
+                      }}
+                      title="修改標的"
+                      className="p-1 rounded text-slate-400 hover:text-amber-300 hover:bg-slate-800 transition"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteItem(item.id)}
+                      title="刪除標的"
+                      className="p-1 rounded text-slate-400 hover:text-rose-400 hover:bg-slate-800 transition"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* 第 2 層（手機版）：壓 + 撐 + 策略標籤（水平並排自動換行不擠壓） */}
+          <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs shrink-0">
+            <span className="px-2 py-0.5 rounded bg-rose-950/60 text-rose-300 border border-rose-800/40 whitespace-nowrap">
+              壓 <strong className="font-bold">{item.resistance || '-'}</strong>
+            </span>
+            <span className="px-2 py-0.5 rounded bg-emerald-950/60 text-emerald-300 border border-emerald-800/40 whitespace-nowrap">
+              撐 <strong className="font-bold">{item.support || '-'}</strong>
+            </span>
+            {item.strategy && (
+              <span className="font-sans px-2 py-0.5 rounded-md bg-sky-500/10 text-sky-300 border border-sky-500/25 text-xs font-semibold whitespace-nowrap">
+                {item.strategy}
+              </span>
+            )}
+          </div>
+
+          {/* 第 3 層（手機版）：完整橫向劇本（手機版佔滿整行寬度，電腦版緊接在策略後方單行顯示） */}
+          {item.note && (
+            <div className="w-full lg:w-auto lg:flex-1 lg:min-w-0 text-xs text-slate-300 leading-snug break-words whitespace-pre-line lg:whitespace-nowrap lg:truncate pl-2 lg:pl-0 border-l-2 border-amber-500/40 lg:border-l-0">
+              {item.note}
+            </div>
+          )}
+        </div>
+
+        {/* 電腦版專屬右側操作鈕（手機版隱藏） */}
+        {(item.chartUrl || isAdminMode) && (
+          <div className="hidden lg:flex items-center gap-1 shrink-0">
+            {item.chartUrl && (
+              <button
+                type="button"
+                onClick={() => setPreviewChartItem(item)}
+                title="查看走勢圖"
+                className="flex items-center gap-1 px-2 py-1 rounded bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-[11px] font-semibold transition"
+              >
+                <ImageIcon className="w-3 h-3" />
+                <span>圖</span>
+              </button>
+            )}
+            {isAdminMode && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingItem(item);
+                    setIsAddModalOpen(true);
+                  }}
+                  title="修改標的"
+                  className="p-1 rounded text-slate-400 hover:text-amber-300 hover:bg-slate-800 transition"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDeleteItem(item.id)}
+                  title="刪除標的"
+                  className="p-1 rounded text-slate-400 hover:text-rose-400 hover:bg-slate-800 transition"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  })}
+</div>
           ) : (
             <div className="space-y-3">
               {filteredItems.map((item) => {
