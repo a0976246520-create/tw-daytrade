@@ -3238,6 +3238,7 @@ export default function App() {
                     <th className="py-3 px-4 font-semibold">標的</th>
                     <th className="py-3 px-4 font-semibold">方向</th>
                     <th className="py-3 px-4 font-semibold text-right">進場價 × 張數</th>
+                    <th className="py-3 px-3 text-right">額度</th>
                     <th className="py-3 px-4 font-semibold text-right">停損 / 停利</th>
                     <th className="py-3 px-4 font-semibold text-center">結果</th>
                     <th className="py-3 px-4 font-semibold text-right">單筆報酬 %</th>
@@ -3247,7 +3248,7 @@ export default function App() {
                 <tbody className="divide-y divide-slate-800/80 text-sm font-mono">
                   {comprehensiveStats.executedRecords.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="py-8 text-center text-slate-500 font-sans">
+                      <td colSpan={9} className="py-8 text-center text-slate-500 font-sans">
                         尚無已結算（盈 / 虧 / 無操作）的標的紀錄
                       </td>
                     </tr>
@@ -3280,6 +3281,14 @@ export default function App() {
                             <span className="text-xs text-slate-400">
                               × {rec.lots || 1}張
                             </span>
+                          </td>
+                          <td className="py-3 px-4 text-right text-amber-300/90 whitespace-nowrap">
+                           {(() => {
+                           const price = Number(rec.entryPrice || 0);
+                           const lots = Number(rec.lots || 1);
+                           const amount = Math.round(price * lots * 1000);
+                           return amount > 0 ? `$${amount.toLocaleString()}` : '-';
+                           })()}
                           </td>
                           <td className="py-3 px-4 text-right text-xs text-slate-400">
                             {rec.slPrice} / {rec.tpPrice}
