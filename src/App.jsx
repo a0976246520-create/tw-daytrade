@@ -454,34 +454,52 @@ const parseLineWatchlistText = (rawText) => {
   let detectedDirs = new Set();
   const stockStartRegex = /^(\d{4,6})\s+([^\d\s/]+)\s+(.+)$/;
 
-  const finalizeCurrent = () => {
+ const finalizeCurrent = () => {
     if (!currentItem) return;
     const dirsArr = detectedDirs.size > 0 ? Array.from(detectedDirs) : ['SHORT'];
     currentItem.directions = dirsArr;
-    currentItem.direction =
-      dirsArr.includes('LONG') && !dirsArr.includes('SHORT') ? 'LONG' : 'SHORT';
 
     // 優先抓【劇本1】判斷主要策略（沒有【劇本1】就看整段劇本）
     const scriptLines = (currentItem.note || '').split('\n');
     const firstScript =
       scriptLines.find((s) => s.includes('【劇本1】')) || currentItem.note || '';
 
+    let primaryDir = null; // 強制依【劇本1】決定主要觀察方向
+
     if (firstScript.includes('開高突破') && firstScript.includes('壓回')) {
       currentItem.strategy = '開高壓力回落(空)';
+      primaryDir = 'SHORT';
     } else if (
       firstScript.includes('回測') &&
       (firstScript.includes('上不去') || firstScript.includes('上不來'))
     ) {
       currentItem.strategy = '回測壓力位不過(空)';
+      primaryDir = 'SHORT';
     } else if (
       firstScript.includes('低開') &&
       (firstScript.includes('上不來') || firstScript.includes('上不去'))
     ) {
       currentItem.strategy = '低開支撐轉壓(空)';
+      primaryDir = 'SHORT';
     } else if (firstScript.includes('開過/突破') || firstScript.includes('回踩站穩')) {
       currentItem.strategy = '突破壓力回踩轉撐(多)';
+      primaryDir = 'LONG';
     } else if (firstScript.includes('回踩') && firstScript.includes('有撐')) {
       currentItem.strategy = '回踩支撐不破(多)';
+      primaryDir = 'LONG';
+    }
+
+    // 有辨識出【劇本1】策略就以它為主方向；否則沿用原本判斷
+    if (primaryDir) {
+      currentItem.direction = primaryDir;
+      // 讓 directions 陣列裡「主方向」排在第一個，畫面標籤也會優先顯示主方向
+      currentItem.directions = [
+        primaryDir,
+        ...dirsArr.filter((d) => d !== primaryDir),
+      ];
+    } else {
+      currentItem.direction =
+        dirsArr.includes('LONG') && !dirsArr.includes('SHORT') ? 'LONG' : 'SHORT';
     }
 
     parsedItems.push(recalculateRiskLevels(currentItem));
