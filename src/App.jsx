@@ -2130,6 +2130,132 @@ export default function App() {
               )}
             </div>
 
+            {/* 當日大盤與櫃買 TradingView 走勢圖連結 */}
+{(currentDayData?.taiexTvUrl || currentDayData?.otcTvUrl || isAdminMode) && (
+  <div className="mb-3 bg-slate-900/90 border border-slate-800 rounded-2xl p-3 sm:p-4 shadow-lg">
+    <div className="flex items-center justify-between mb-3">
+      <div className="flex items-center gap-2">
+        <span className="text-sm font-bold text-white">
+          當日大盤 / 櫃買走勢圖 (TradingView)
+        </span>
+      </div>
+      <span className="text-[11px] text-slate-400">
+        貼上 TV 圖片連結或快照網址，不佔資料庫空間
+      </span>
+    </div>
+
+    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+      {/* 欄位 1：加權指數（大盤） */}
+      <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-3 space-y-2">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-bold text-amber-300">大盤（加權指數）</span>
+          {currentDayData?.taiexTvUrl && (
+            <a
+              href={currentDayData.taiexTvUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[11px] text-sky-400 hover:underline"
+            >
+              另開原圖 ↗
+            </a>
+          )}
+        </div>
+
+        {isAdminMode && (
+          <input
+            type="url"
+            placeholder="貼上大盤 TradingView 圖片連結..."
+            value={currentDayData?.taiexTvUrl || ''}
+            onChange={(e) =>
+              updateDayData((day) => ({
+                ...day,
+                taiexTvUrl: e.target.value.trim(),
+              }))
+            }
+            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-500"
+          />
+        )}
+
+        {currentDayData?.taiexTvUrl ? (
+          <a
+            href={currentDayData.taiexTvUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="block rounded-lg overflow-hidden border border-slate-800 hover:border-amber-500/50 transition"
+          >
+            <img
+              src={currentDayData.taiexTvUrl}
+              alt="當日大盤走勢圖"
+              className="w-full max-h-[220px] object-contain bg-slate-950"
+              onError={(e) => {
+                e.currentTarget.style.display = 'none';
+              }}
+            />
+          </a>
+        ) : (
+          <div className="text-[11px] text-slate-500 py-4 text-center border border-dashed border-slate-800 rounded-lg">
+            尚未貼上大盤連結
+          </div>
+        )}
+      </div>
+
+      {/* 欄位 2：櫃買指數（OTC） */}
+      <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-3 space-y-2">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-bold text-emerald-300">櫃買（OTC 指數）</span>
+          {currentDayData?.otcTvUrl && (
+            <a
+              href={currentDayData.otcTvUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[11px] text-sky-400 hover:underline"
+            >
+              另開原圖 ↗
+            </a>
+          )}
+        </div>
+
+        {isAdminMode && (
+          <input
+            type="url"
+            placeholder="貼上櫃買 TradingView 圖片連結..."
+            value={currentDayData?.otcTvUrl || ''}
+            onChange={(e) =>
+              updateDayData((day) => ({
+                ...day,
+                otcTvUrl: e.target.value.trim(),
+              }))
+            }
+            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+          />
+        )}
+
+        {currentDayData?.otcTvUrl ? (
+          <a
+            href={currentDayData.otcTvUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="block rounded-lg overflow-hidden border border-slate-800 hover:border-emerald-500/50 transition"
+          >
+            <img
+              src={currentDayData.otcTvUrl}
+              alt="當日櫃買走勢圖"
+              className="w-full max-h-[220px] object-contain bg-slate-950"
+              onError={(e) => {
+                e.currentTarget.style.display = 'none';
+              }}
+            />
+          </a>
+        ) : (
+          <div className="text-[11px] text-slate-500 py-4 text-center border border-dashed border-slate-800 rounded-lg">
+            尚未貼上櫃買連結
+          </div>
+        )}
+      </div>
+    </div>
+  </div>
+)}
+
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
