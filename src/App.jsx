@@ -470,16 +470,16 @@ const parseLineWatchlistText = (rawText) => {
       currentItem.strategy = '開高壓力回落(空)';
       primaryDir = 'SHORT';
     } else if (
-      firstScript.includes('回測') &&
+      firstScript.includes('低開') &&
       (firstScript.includes('上不去') || firstScript.includes('上不來'))
     ) {
-      currentItem.strategy = '回測壓力位不過(空)';
+      currentItem.strategy = '低開支撐轉壓(空))';
       primaryDir = 'SHORT';
     } else if (
-      firstScript.includes('低開') &&
+      firstScript.includes('回測') &&
       (firstScript.includes('上不來') || firstScript.includes('上不去'))
     ) {
-      currentItem.strategy = '低開支撐轉壓(空)';
+      currentItem.strategy = '回測壓力位不過(空)';
       primaryDir = 'SHORT';
     } else if (firstScript.includes('開過/突破') || firstScript.includes('回踩站穩')) {
       currentItem.strategy = '突破壓力回踩轉撐(多)';
