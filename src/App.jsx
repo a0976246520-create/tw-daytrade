@@ -2680,7 +2680,7 @@ export default function App() {
                   <div
                     key={item.id}
                     className={`bg-slate-900/95 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-md hover:border-slate-700 transition ${
-                      statusBorderMap[itemstatus] || ''
+                      statusBorderMap[itemStatus] || ''
                     }`}
                   >
                     <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
@@ -3024,11 +3024,11 @@ export default function App() {
                               type="button"
                               onClick={() =>
                                 handleQuickUpdateItem(item.id, {
-                                  [statusKey]: itemstatus === 'WIN' ? 'PENDING' : 'WIN'
+                                  [statusKey]: itemStatus === 'WIN' ? 'PENDING' : 'WIN'
                                 })
                               }
                               className={`py-2 px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1 border transition ${
-                                itemstatus === 'WIN'
+                                itemStatus === 'WIN'
                                   ? 'bg-rose-500 text-white border-rose-400 shadow-lg shadow-rose-500/25'
                                   : 'bg-slate-950 text-slate-400 border-slate-800 hover:border-rose-500/40 hover:text-rose-300'
                               }`}
@@ -3041,11 +3041,11 @@ export default function App() {
                               type="button"
                               onClick={() =>
                                 handleQuickUpdateItem(item.id, {
-                                  [statusKey]: itemstatus === 'LOSS' ? 'PENDING' : 'LOSS'
+                                  [statusKey]: itemStatus === 'LOSS' ? 'PENDING' : 'LOSS'
                                 })
                               }
                               className={`py-2 px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1 border transition ${
-                                itemstatus === 'LOSS'
+                                itemStatus === 'LOSS'
                                   ? 'bg-emerald-500 text-slate-950 border-emerald-400 shadow-lg shadow-emerald-500/25'
                                   : 'bg-slate-950 text-slate-400 border-slate-800 hover:border-emerald-500/40 hover:text-emerald-300'
                               }`}
@@ -3058,11 +3058,11 @@ export default function App() {
                               type="button"
                               onClick={() =>
                                 handleQuickUpdateItem(item.id, {
-                                  [statusKey]: itemstatus === 'NO_TRADE' ? 'PENDING' : 'NO_TRADE'
+                                  [statusKey]: itemStatus === 'NO_TRADE' ? 'PENDING' : 'NO_TRADE'
                                 })
                               }
                               className={`py-2 px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1 border transition ${
-                                itemstatus === 'NO_TRADE'
+                                itemStatus === 'NO_TRADE'
                                   ? 'bg-slate-700 text-white border-slate-500'
                                   : 'bg-slate-950 text-slate-400 border-slate-800 hover:border-slate-600 hover:text-slate-200'
                               }`}
