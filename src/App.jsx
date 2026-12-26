@@ -3847,6 +3847,9 @@ function StockFormModal({
       return {
         lots: 1,
         chartUrl: '',
+        passiveStatus: 'PENDING',
+        passiveExitPrice: '',
+        passiveChartUrl: '',
         ...initialItem,
         directions: getNormalizedDirections(initialItem)
       };
@@ -4342,19 +4345,7 @@ function StockFormModal({
               className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500"
             />
           </div>
-          <div>
-            <label className="block text-xs text-slate-400 mb-1">
-              實際出場價 (選填覆寫%)
-            </label>
-            <input
-              type="number"
-              step="0.05"
-              placeholder="留空則依停損/停利%計"
-              value={form.actualExitPrice}
-              onChange={(e) => handleFieldChange({ actualExitPrice: e.target.value })}
-              className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm font-mono text-white focus:outline-none focus:border-amber-500"
-            />
-          </div>
+         
         </div>
 
         <div>
@@ -4369,20 +4360,71 @@ function StockFormModal({
             onChange={(e) => handleFieldChange({ chartUrl: e.target.value })}
             className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs sm:text-sm font-mono text-sky-200 focus:outline-none focus:border-sky-500"
           />
-        </div>
+               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-950/70 border border-slate-800 p-3.5 rounded-xl">
+          <div className="space-y-2">
+            <div className="text-xs font-bold text-sky-300">
+              模式一：盯盤績效（預設主紀錄）
+            </div>
+            <div>
+              <label className="block text-[11px] text-slate-400 mb-1">
+                盯盤實際出場價 (選填覆寫%)
+              </label>
+              <input
+                type="number"
+                step="0.05"
+                placeholder="留空則依停損/停利%計"
+                value={form.actualExitPrice}
+                onChange={(e) => handleFieldChange({ actualExitPrice: e.target.value })}
+                className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm font-mono text-white focus:outline-none focus:border-sky-500"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-sky-300 mb-1 flex items-center gap-1">
+                <ImageIcon className="w-3.5 h-3.5" />
+                盯盤走勢圖連結
+              </label>
+              <input
+                type="url"
+                placeholder="https://www.tradingview.com/x/xxxx/"
+                value={form.chartUrl || ''}
+                onChange={(e) => handleFieldChange({ chartUrl: e.target.value })}
+                className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs font-mono text-sky-200 focus:outline-none focus:border-sky-500"
+              />
+            </div>
+          </div>
 
-        <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-medium hover:bg-slate-700"
-          >
-            取消
-          </button>
-          <button
-            type="submit"
-            className="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold shadow-lg shadow-amber-500/20"
-          >
+          <div className="space-y-2">
+            <div className="text-xs font-bold text-violet-300">
+              模式二：不盯盤績效（智慧單放置收盤）
+            </div>
+            <div>
+              <label className="block text-[11px] text-slate-400 mb-1">
+                不盯盤實際出場價 (選填覆寫%)
+              </label>
+              <input
+                type="number"
+                step="0.05"
+                placeholder="留空則依停損/停利%計"
+                value={form.passiveExitPrice || ''}
+                onChange={(e) => handleFieldChange({ passiveExitPrice: e.target.value })}
+                className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm font-mono text-white focus:outline-none focus:border-violet-500"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-violet-300 mb-1 flex items-center gap-1">
+                <ImageIcon className="w-3.5 h-3.5" />
+                不盯盤走勢圖連結
+              </label>
+              <input
+                type="url"
+                placeholder="https://www.tradingview.com/x/xxxx/"
+                value={form.passiveChartUrl || ''}
+                onChange={(e) => handleFieldChange({ passiveChartUrl: e.target.value })}
+                className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs font-mono text-violet-200 focus:outline-none focus:border-violet-500"
+              />
+            </div>
+          </div>
+        </div>
             儲存標的規劃
           </button>
         </div>
