@@ -4345,21 +4345,8 @@ function StockFormModal({
               className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500"
             />
           </div>
-         
         </div>
 
-        <div>
-          <label className="block text-xs text-sky-300 mb-1 flex items-center gap-1.5">
-            <ImageIcon className="w-3.5 h-3.5" />
-            盤後走勢圖連結 (選填・支援 TradingView Snapshot / Imgur / Google 雲端硬碟連結)
-          </label>
-          <input
-            type="url"
-            placeholder="例如: https://www.tradingview.com/x/xxxx/ 或 https://i.imgur.com/xxxx.png"
-            value={form.chartUrl || ''}
-            onChange={(e) => handleFieldChange({ chartUrl: e.target.value })}
-            className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs sm:text-sm font-mono text-sky-200 focus:outline-none focus:border-sky-500"
-          />
                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-950/70 border border-slate-800 p-3.5 rounded-xl">
           <div className="space-y-2">
             <div className="text-xs font-bold text-sky-300">
