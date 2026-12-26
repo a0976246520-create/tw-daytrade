@@ -2203,7 +2203,7 @@ export default function App() {
       {/* 欄位 1：加權指數（大盤） */}
       <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-3 space-y-2">
         <div className="flex items-center justify-between">
-          <span className="text-xs font-bold text-amber-300">大盤（加權指數）</span>
+          <span className="text-xs font-bold text-amber-300">大盤（加權指數/台指）</span>
           {currentDayData?.taiexTvUrl && (
             <a
               href={currentDayData.taiexTvUrl}
