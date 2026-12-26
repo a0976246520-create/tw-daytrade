@@ -381,12 +381,13 @@ const getItemSettlement = (item, costConfig, performanceMode = 'ACTIVE') => {
   const effectiveExitRaw = isPassive
     ? item.passiveExitPrice
     : item.actualExitPrice;
+
   const entry = parseFloat(item.entryPrice) || 0;
   const lots = Math.max(0.001, parseFloat(item.lots) || 1);
   const shares = Math.round(lots * 1000);
   const positionValueNtd = Math.round(entry * shares);
 
-  if ((item.status !== 'WIN' && item.status !== 'LOSS') || entry <= 0) {
+  if ((effectiveStatus !== 'WIN' && effectiveStatus !== 'LOSS') || entry <= 0) {
     return {
       shares,
       positionValueNtd,
@@ -399,11 +400,11 @@ const getItemSettlement = (item, costConfig, performanceMode = 'ACTIVE') => {
     };
   }
 
-  const actual = parseFloat(item.actualExitPrice);
+  const actual = parseFloat(effectiveExitRaw);
   const exitPrice =
     !isNaN(actual) && actual > 0
       ? actual
-      : item.status === 'WIN'
+      : effectiveStatus === 'WIN'
       ? parseFloat(item.tpPrice) || entry
       : parseFloat(item.slPrice) || entry;
 
@@ -618,6 +619,20 @@ const parseLineWatchlistText = (rawText) => {
 };
 
 export default function App() {
+    const getItemModeStatus = useCallback(
+    (item, mode = performanceMode) =>
+      mode === 'PASSIVE'
+        ? item.passiveStatus || 'PENDING'
+        : item.status || 'PENDING',
+    [performanceMode]
+  );
+
+  const getItemModeChartUrl = useCallback(
+    (item, mode = performanceMode) =>
+      mode === 'PASSIVE' ? item.passiveChartUrl || '' : item.chartUrl || '',
+    [performanceMode]
+  );
+  
   const todayStr = useMemo(() => formatDateOffset(0), []);
 
   const [store, setStore] = useState(() => {
@@ -2660,8 +2675,11 @@ export default function App() {
           ) : (
             <div className="space-y-3">
               {filteredItems.map((item) => {
-                const dirInfo = getDirectionDisplay(item);
-                const settled = getItemSettlement(item, costConfig);
+                               const dirInfo = getDirectionDisplay(item);
+                const itemStatus = getItemModeStatus(item);
+                const modeChartUrl = getItemModeChartUrl(item);
+                const settled = getItemSettlement(item, costConfig, performanceMode);
+                const statusKey = performanceMode === 'PASSIVE' ? 'passiveStatus' : 'status';
                 const rrRatio =
                   item.slPercent > 0
                     ? (Math.abs(item.tpPercent) / Math.abs(item.slPercent)).toFixed(1)
@@ -2678,7 +2696,7 @@ export default function App() {
                   <div
                     key={item.id}
                     className={`bg-slate-900/95 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-md hover:border-slate-700 transition ${
-                      statusBorderMap[item.status] || ''
+                      statusBorderMap[itemstatus] || ''
                     }`}
                   >
                     <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
@@ -2726,16 +2744,24 @@ export default function App() {
                           <span className="px-2 py-1 rounded-md bg-emerald-950/60 text-emerald-300 border border-emerald-800/40">
                             支撐：{item.support || '未設'}
                           </span>
-                          {item.chartUrl && (
+                                                   {modeChartUrl && (
                             <button
                               type="button"
-                              onClick={() => setPreviewChartItem(item)}
+                              onClick={() =>
+                                setPreviewChartItem({
+                                  ...item,
+                                  chartUrl: modeChartUrl,
+                                  modeLabel:
+                                    performanceMode === 'PASSIVE' ? '不盯盤' : '盯盤'
+                                })
+                              }
                               className="font-sans flex items-center gap-1 px-2.5 py-1 rounded-md bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/35 font-semibold transition"
                             >
                               <ImageIcon className="w-3.5 h-3.5" />
-                              盤後走勢圖
+                              {performanceMode === 'PASSIVE' ? '不盯盤走勢圖' : '盯盤走勢圖'}
                             </button>
                           )}
+
                         </div>
 
                         <div className="bg-slate-950/70 border border-slate-800/90 rounded-xl p-2.5 space-y-1">
@@ -2981,7 +3007,7 @@ export default function App() {
                       <div className="lg:col-span-3 flex flex-col justify-between gap-2.5">
                         <div className="flex items-center justify-between">
                           <span className="text-xs font-medium text-slate-400">
-                            盤後結果判定
+                            盤後結果判定（{performanceMode === 'PASSIVE' ? '不盯盤' : '盯盤'}）
                           </span>
                           {isAdminMode && (
                             <div className="flex items-center gap-1.5">
@@ -3014,11 +3040,11 @@ export default function App() {
                               type="button"
                               onClick={() =>
                                 handleQuickUpdateItem(item.id, {
-                                  status: item.status === 'WIN' ? 'PENDING' : 'WIN'
+                                  [statusKey]: itemstatus === 'WIN' ? 'PENDING' : 'WIN'
                                 })
                               }
                               className={`py-2 px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1 border transition ${
-                                item.status === 'WIN'
+                                itemstatus === 'WIN'
                                   ? 'bg-rose-500 text-white border-rose-400 shadow-lg shadow-rose-500/25'
                                   : 'bg-slate-950 text-slate-400 border-slate-800 hover:border-rose-500/40 hover:text-rose-300'
                               }`}
@@ -3031,11 +3057,11 @@ export default function App() {
                               type="button"
                               onClick={() =>
                                 handleQuickUpdateItem(item.id, {
-                                  status: item.status === 'LOSS' ? 'PENDING' : 'LOSS'
+                                  [statusKey]: itemstatus === 'LOSS' ? 'PENDING' : 'LOSS'
                                 })
                               }
                               className={`py-2 px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1 border transition ${
-                                item.status === 'LOSS'
+                                itemstatus === 'LOSS'
                                   ? 'bg-emerald-500 text-slate-950 border-emerald-400 shadow-lg shadow-emerald-500/25'
                                   : 'bg-slate-950 text-slate-400 border-slate-800 hover:border-emerald-500/40 hover:text-emerald-300'
                               }`}
@@ -3048,11 +3074,11 @@ export default function App() {
                               type="button"
                               onClick={() =>
                                 handleQuickUpdateItem(item.id, {
-                                  status: item.status === 'NO_TRADE' ? 'PENDING' : 'NO_TRADE'
+                                  [statusKey]: itemstatus === 'NO_TRADE' ? 'PENDING' : 'NO_TRADE'
                                 })
                               }
                               className={`py-2 px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1 border transition ${
-                                item.status === 'NO_TRADE'
+                                itemstatus === 'NO_TRADE'
                                   ? 'bg-slate-700 text-white border-slate-500'
                                   : 'bg-slate-950 text-slate-400 border-slate-800 hover:border-slate-600 hover:text-slate-200'
                               }`}
