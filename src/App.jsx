@@ -1493,7 +1493,8 @@ export default function App() {
 
   const filteredItems = useMemo(() => {
     return currentDayData.items.filter((item) => {
-      const matchStatus = statusFilter === 'ALL' || item.status === statusFilter;
+      const matchStatus =
+        statusFilter === 'ALL' || getItemModeStatus(item) === statusFilter;
       const matchStrategy =
         strategyFilter === 'ALL' || item.strategy === strategyFilter;
       const dirs = getNormalizedDirections(item);
@@ -1505,7 +1506,14 @@ export default function App() {
           : dirs.includes(directionFilter);
       return matchStatus && matchStrategy && matchDirection;
     });
-  }, [currentDayData.items, statusFilter, strategyFilter, directionFilter]);
+  }, [
+    currentDayData.items,
+    statusFilter,
+    strategyFilter,
+    directionFilter,
+    performanceMode,
+    getItemModeStatus
+  ]);
 
   const handleQuickUpdateItem = (id, patch) => {
     if (!isAdminMode) return;
@@ -1627,18 +1635,19 @@ export default function App() {
 
     currentDayData.items.forEach((item) => {
       const dirInfo = getDirectionDisplay(item);
+      const itemStatus = getItemModeStatus(item);
       const statusText =
-        item.status === 'WIN'
+        itemStatus === 'WIN'
           ? '🔴 盈'
-          : item.status === 'LOSS'
+          : itemStatus === 'LOSS'
           ? '🟢 虧'
-          : item.status === 'NO_TRADE'
+          : itemStatus === 'NO_TRADE'
           ? '⚪ 無操作'
           : '⏳ 待驗證';
-      const settled = getItemSettlement(item, costConfig);
+      const settled = getItemSettlement(item, costConfig, performanceMode);
       const lotsLabel = `${item.lots || 1}張`;
       const pctStr =
-        item.status === 'WIN' || item.status === 'LOSS'
+        itemStatus === 'WIN' || itemStatus === 'LOSS'
           ? ` (${settled.netPct > 0 ? '+' : ''}${settled.netPct.toFixed(2)}% / ${
               settled.netNtd > 0 ? '+' : ''
             }$${settled.netNtd.toLocaleString()})`
@@ -3100,16 +3109,16 @@ export default function App() {
                           </div>
                         ) : (
                           <div className="py-2 px-3 rounded-xl bg-slate-950 border border-slate-800 text-center text-xs font-bold">
-                            {item.status === 'WIN' && (
+                            {itemStatus === 'WIN' && (
                               <span className="text-rose-400">🔴 結算：盈</span>
                             )}
-                            {item.status === 'LOSS' && (
+                            {itemStatus === 'LOSS' && (
                               <span className="text-emerald-400">🟢 結算：虧</span>
                             )}
-                            {item.status === 'NO_TRADE' && (
+                            {itemStatus === 'NO_TRADE' && (
                               <span className="text-slate-400">⚪ 結算：無操作</span>
                             )}
-                            {item.status === 'PENDING' && (
+                            {itemStatus === 'PENDING' && (
                               <span className="text-amber-300">⏳ 盤中待驗證</span>
                             )}
                           </div>
@@ -3117,13 +3126,13 @@ export default function App() {
 
                         <div className="flex items-center justify-between bg-slate-950/80 px-2.5 py-2 rounded-lg border border-slate-800/80 text-xs">
                           <span className="text-slate-400">
-                            {item.status === 'PENDING'
+                            {itemStatus === 'PENDING'
                               ? '狀態：盤中待驗證'
-                              : item.status === 'NO_TRADE'
+                              : itemStatus === 'NO_TRADE'
                               ? '未到關鍵位不進場'
                               : '結算報酬：'}
                           </span>
-                          {item.status === 'WIN' || item.status === 'LOSS' ? (
+                          {itemStatus === 'WIN' || itemStatus === 'LOSS' ? (
                             <div className="text-right font-mono">
                               <span
                                 className={`font-bold ${
@@ -3504,7 +3513,12 @@ export default function App() {
                     </tr>
                   ) : (
                     comprehensiveStats.executedRecords.map((rec) => {
-                      const settled = getItemSettlement(rec, costConfig);
+                      const recStatus = getItemModeStatus(rec);
+                      const settled = getItemSettlement(
+                        rec,
+                        costConfig,
+                        performanceMode
+                      );
                       const dirInfo = getDirectionDisplay(rec);
                       return (
                         <tr key={`${rec.date}-${rec.id}`} className="hover:bg-slate-800/40">
@@ -3544,17 +3558,17 @@ export default function App() {
                             {rec.slPrice} / {rec.tpPrice}
                           </td>
                           <td className="py-3 px-4 text-center font-sans">
-                            {rec.status === 'WIN' && (
+                            {recStatus === 'WIN' && (
                               <span className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 text-xs font-bold">
                                 盈
                               </span>
                             )}
-                            {rec.status === 'LOSS' && (
+                            {recStatus === 'LOSS' && (
                               <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-xs font-bold">
                                 虧
                               </span>
                             )}
-                            {rec.status === 'NO_TRADE' && (
+                            {recStatus === 'NO_TRADE' && (
                               <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-400 text-xs">
                                 無操作
                               </span>
