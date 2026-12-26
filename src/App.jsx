@@ -707,13 +707,6 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('WATCHLIST');
   const [viewMode, setViewMode] = useState('ALL');
   const [performanceMode, setPerformanceMode] = useState('ACTIVE'); // ACTIVE: 盯盤, PASSIVE: 不盯盤
-
-  const getItemModeChartUrl = useCallback(
-    (item, mode = performanceMode) =>
-      mode === 'PASSIVE' ? item.passiveChartUrl || '' : item.chartUrl || '',
-    [performanceMode]
-  );
-
   
   const isAuthorizedAdmin = useMemo(() => {
     if (!currentUser) return false;
