@@ -4412,8 +4412,21 @@ function StockFormModal({
             </div>
           </div>
         </div>
+        <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-sm font-semibold transition"
+          >
+            取消
+          </button>
+          <button
+            type="submit"
+            className="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-sm font-bold shadow-lg shadow-amber-500/20 transition"
+          >
             儲存標的規劃
           </button>
+        </div>
         </div>
       </form>
     </div>
