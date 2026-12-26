@@ -1294,7 +1294,7 @@ export default function App() {
       netPnlPercent,
       estimatedNtd
     };
-  }, [currentDayData.items, costConfig]);
+  }, [currentDayData.items, costConfig, performanceMode, getItemModeStatus]);
 
   const comprehensiveStats = useMemo(() => {
     const sortedAllDates = Object.keys(store).sort().reverse();
@@ -1332,14 +1332,15 @@ export default function App() {
 
       dayItems.forEach((item) => {
         allTargetItems.push({ ...item, date: dateKey });
-        const settled = getItemSettlement(item, costConfig);
-        if (item.status === 'WIN' || item.status === 'LOSS') {
+        const st = getItemModeStatus(item);
+        const settled = getItemSettlement(item, costConfig, performanceMode);
+        if (st === 'WIN' || st === 'LOSS') {
           dayCapital += settled.positionValueNtd;
           dayNtd += settled.netNtd;
         }
-        if (item.status === 'WIN') dayWin++;
-        else if (item.status === 'LOSS') dayLoss++;
-        else if (item.status === 'NO_TRADE') dayNoTrade++;
+        if (st === 'WIN') dayWin++;
+        else if (st === 'LOSS') dayLoss++;
+        else if (st === 'NO_TRADE') dayNoTrade++;
         else dayPending++;
       });
 
@@ -1382,16 +1383,18 @@ export default function App() {
           estNtd: 0
         };
       }
-      const settled = getItemSettlement(item, costConfig);
+      const st = getItemModeStatus(item);
+      const settled = getItemSettlement(item, costConfig, performanceMode);
       strategyMap[key].total++;
-      if (item.status === 'WIN' || item.status === 'LOSS') {
+      if (st === 'WIN' || st === 'LOSS') {
         strategyMap[key].capitalNtd += settled.positionValueNtd;
         strategyMap[key].estNtd += settled.netNtd;
       }
-      if (item.status === 'WIN') strategyMap[key].win++;
-      else if (item.status === 'LOSS') strategyMap[key].loss++;
-      else if (item.status === 'NO_TRADE') strategyMap[key].noTrade++;
+      if (st === 'WIN') strategyMap[key].win++;
+      else if (st === 'LOSS') strategyMap[key].loss++;
+      else if (st === 'NO_TRADE') strategyMap[key].noTrade++;
     });
+
 
     const strategyBreakdown = Object.values(strategyMap).map((s) => {
       const exec = s.win + s.loss;
@@ -1407,9 +1410,9 @@ export default function App() {
       };
     });
 
-    const totalWins = allTargetItems.filter((i) => i.status === 'WIN');
-    const totalLosses = allTargetItems.filter((i) => i.status === 'LOSS');
-    const totalNoTrades = allTargetItems.filter((i) => i.status === 'NO_TRADE');
+        const totalWins = allTargetItems.filter((i) => getItemModeStatus(i) === 'WIN');
+    const totalLosses = allTargetItems.filter((i) => getItemModeStatus(i) === 'LOSS');
+    const totalNoTrades = allTargetItems.filter((i) => getItemModeStatus(i) === 'NO_TRADE');
     const totalExecuted = totalWins.length + totalLosses.length;
     const overallWinRate =
       totalExecuted > 0
@@ -1420,7 +1423,7 @@ export default function App() {
       totalWins.length > 0
         ? Math.round(
             (totalWins.reduce(
-              (acc, i) => acc + getItemSettlement(i, costConfig).netPct,
+              (acc, i) => acc + getItemSettlement(i, costConfig, performanceMode).netPct,
               0
             ) /
               totalWins.length) *
@@ -1432,7 +1435,7 @@ export default function App() {
       totalLosses.length > 0
         ? Math.round(
             (totalLosses.reduce(
-              (acc, i) => acc + getItemSettlement(i, costConfig).netPct,
+              (acc, i) => acc + getItemSettlement(i, costConfig, performanceMode).netPct,
               0
             ) /
               totalLosses.length) *
@@ -1440,16 +1443,15 @@ export default function App() {
           ) / 100
         : 0;
 
-    const totalCapitalNtd = allTargetItems.reduce(
-      (acc, i) =>
-        i.status === 'WIN' || i.status === 'LOSS'
-          ? acc + getItemSettlement(i, costConfig).positionValueNtd
-          : acc,
-      0
-    );
+    const totalCapitalNtd = allTargetItems.reduce((acc, i) => {
+      const st = getItemModeStatus(i);
+      return st === 'WIN' || st === 'LOSS'
+        ? acc + getItemSettlement(i, costConfig, performanceMode).positionValueNtd
+        : acc;
+    }, 0);
 
     const estNtd = allTargetItems.reduce(
-      (acc, i) => acc + getItemSettlement(i, costConfig).netNtd,
+      (acc, i) => acc + getItemSettlement(i, costConfig, performanceMode).netNtd,
       0
     );
 
@@ -1472,12 +1474,21 @@ export default function App() {
       estNtd,
       dailyBreakdown,
       strategyBreakdown,
-      executedRecords: allTargetItems.filter(
-        (i) =>
-          i.status === 'WIN' || i.status === 'LOSS' || i.status === 'NO_TRADE'
-      )
+      executedRecords: allTargetItems.filter((i) => {
+        const st = getItemModeStatus(i);
+        return st === 'WIN' || st === 'LOSS' || st === 'NO_TRADE';
+      })
     };
-  }, [store, selectedDate, statsScope, rangeStartDate, rangeEndDate, costConfig]);
+  }, [
+    store,
+    selectedDate,
+    statsScope,
+    rangeStartDate,
+    rangeEndDate,
+    costConfig,
+    performanceMode,
+    getItemModeStatus
+  ]);
 
   const filteredItems = useMemo(() => {
     return currentDayData.items.filter((item) => {
