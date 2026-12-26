@@ -373,7 +373,14 @@ const recalculateRiskLevels = (item) => {
   };
 };
 
-const getItemSettlement = (item, costConfig) => {
+const getItemSettlement = (item, costConfig, performanceMode = 'ACTIVE') => {
+  const isPassive = performanceMode === 'PASSIVE';
+  const effectiveStatus = isPassive
+    ? item.passiveStatus || 'PENDING'
+    : item.status || 'PENDING';
+  const effectiveExitRaw = isPassive
+    ? item.passiveExitPrice
+    : item.actualExitPrice;
   const entry = parseFloat(item.entryPrice) || 0;
   const lots = Math.max(0.001, parseFloat(item.lots) || 1);
   const shares = Math.round(lots * 1000);
@@ -684,7 +691,23 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState('WATCHLIST');
   const [viewMode, setViewMode] = useState('ALL');
+  const [performanceMode, setPerformanceMode] = useState('ACTIVE'); // ACTIVE: 盯盤, PASSIVE: 不盯盤
 
+  const getItemModeStatus = useCallback(
+    (item, mode = performanceMode) =>
+      mode === 'PASSIVE'
+        ? item.passiveStatus || 'PENDING'
+        : item.status || 'PENDING',
+    [performanceMode]
+  );
+
+  const getItemModeChartUrl = useCallback(
+    (item, mode = performanceMode) =>
+      mode === 'PASSIVE' ? item.passiveChartUrl || '' : item.chartUrl || '',
+    [performanceMode]
+  );
+
+  
   const isAuthorizedAdmin = useMemo(() => {
     if (!currentUser) return false;
     const normalizedWhitelist = ADMIN_EMAILS.map((e) =>
@@ -1734,7 +1757,7 @@ export default function App() {
       )}
 
       {/* 頂部導覽與全域設定列 */}
-      <header className="sticky top-0 z-30 bg-slate-950/90 backdrop-blur-md border-b border-slate-800/90">
+      <header className="sm:sticky sm:top-0 z-30 bg-slate-950/90 backdrop-blur-md border-b border-slate-800/90">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
@@ -1761,7 +1784,7 @@ export default function App() {
 
           <div className="flex flex-wrap items-center gap-2">
             {/* 交易成本設定列 */}
-            <div className="flex flex-wrap items-center bg-slate-900 border border-slate-700/80 rounded-xl px-2.5 py-1.5 gap-2">
+            <div className="hidden sm:flex flex-wrap items-center bg-slate-900 border border-slate-700/80 rounded-xl px-2.5 py-1.5 gap-2">
               <button
                 type="button"
                 disabled={!isAdminMode}
@@ -1828,18 +1851,6 @@ export default function App() {
               />
             </div>
 
-            {GROUP_PASSCODE && !isAuthorizedAdmin && (
-              <button
-                type="button"
-                onClick={handleLockPasscode}
-                title="鎖定群組畫面"
-                className="flex items-center gap-1 px-2.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-slate-300 transition"
-              >
-                <Unlock className="w-3.5 h-3.5 text-amber-400" />
-                <span className="hidden sm:inline">鎖定</span>
-              </button>
-            )}
-
             {currentUser ? (
               <div className="flex items-center gap-1.5">
                 {isAuthorizedAdmin && (
@@ -1892,7 +1903,7 @@ export default function App() {
               type="button"
               onClick={handleExportLocalBackup}
               title="下載本機 JSON 備份檔"
-              className="flex items-center gap-1 px-2.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-slate-300 transition"
+              className="hidden sm:flex items-center gap-1 px-2.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-slate-300 transition"
             >
               <Download className="w-3.5 h-3.5 text-amber-400" />
               <span className="hidden md:inline">備份</span>
@@ -1908,7 +1919,7 @@ export default function App() {
                   ? 'Supabase 連線異常，請確認已執行建表 SQL'
                   : '正在連接 Supabase 雲端資料庫...'
               }
-              className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-[11px] font-mono"
+              className="hidden sm:flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-[11px] font-mono"
             >
               <Cloud
                 className={`w-3.5 h-3.5 ${
@@ -1980,10 +1991,34 @@ export default function App() {
               </button>
             </div>
 
-            <div className="hidden sm:flex items-center gap-1.5 text-xs text-slate-400">
-              <Wallet className="w-3.5 h-3.5 text-amber-400" />
-              <span>依個別標的實際股價 × 張數獨立計算損益</span>
-            </div>
+           <div className="flex items-center gap-2 py-1">
+  <span className="text-xs font-semibold text-slate-400">績效模式：</span>
+  <div className="inline-flex bg-slate-950 p-1 rounded-xl border border-slate-800">
+    <button
+      type="button"
+      onClick={() => setPerformanceMode('ACTIVE')}
+      className={`px-3 py-1 rounded-lg text-xs font-bold transition ${
+        performanceMode === 'ACTIVE'
+          ? 'bg-sky-500 text-slate-950 shadow'
+          : 'text-slate-400 hover:text-white'
+      }`}
+    >
+      盯盤
+    </button>
+    <button
+      type="button"
+      onClick={() => setPerformanceMode('PASSIVE')}
+      className={`px-3 py-1 rounded-lg text-xs font-bold transition ${
+        performanceMode === 'PASSIVE'
+          ? 'bg-violet-500 text-white shadow'
+          : 'text-slate-400 hover:text-white'
+      }`}
+    >
+      不盯盤
+    </button>
+  </div>
+</div>
+
           </nav>
         </div>
       </header>
