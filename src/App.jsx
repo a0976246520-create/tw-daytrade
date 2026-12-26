@@ -4427,7 +4427,6 @@ function StockFormModal({
             儲存標的規劃
           </button>
         </div>
-        </div>
       </form>
     </div>
   );
