@@ -708,14 +708,6 @@ export default function App() {
   const [viewMode, setViewMode] = useState('ALL');
   const [performanceMode, setPerformanceMode] = useState('ACTIVE'); // ACTIVE: 盯盤, PASSIVE: 不盯盤
 
-  const getItemModeStatus = useCallback(
-    (item, mode = performanceMode) =>
-      mode === 'PASSIVE'
-        ? item.passiveStatus || 'PENDING'
-        : item.status || 'PENDING',
-    [performanceMode]
-  );
-
   const getItemModeChartUrl = useCallback(
     (item, mode = performanceMode) =>
       mode === 'PASSIVE' ? item.passiveChartUrl || '' : item.chartUrl || '',
