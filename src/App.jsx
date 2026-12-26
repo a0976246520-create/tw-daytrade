@@ -1257,10 +1257,10 @@ export default function App() {
   const dayStats = useMemo(() => {
     const items = currentDayData.items;
     const totalCount = items.length;
-    const winItems = items.filter((i) => i.status === 'WIN');
-    const lossItems = items.filter((i) => i.status === 'LOSS');
-    const noTradeItems = items.filter((i) => i.status === 'NO_TRADE');
-    const pendingItems = items.filter((i) => i.status === 'PENDING');
+    const winItems = items.filter((i) => getItemModeStatus(i) === 'WIN');
+    const lossItems = items.filter((i) => getItemModeStatus(i) === 'LOSS');
+    const noTradeItems = items.filter((i) => getItemModeStatus(i) === 'NO_TRADE');
+    const pendingItems = items.filter((i) => getItemModeStatus(i) === 'PENDING');
     const executedCount = winItems.length + lossItems.length;
     const winRate =
       executedCount > 0
@@ -1270,8 +1270,9 @@ export default function App() {
     let totalExecutedCapital = 0;
     let estimatedNtd = 0;
     items.forEach((item) => {
-      if (item.status === 'WIN' || item.status === 'LOSS') {
-        const settled = getItemSettlement(item, costConfig);
+      const itemStatus = getItemModeStatus(item);
+      if (itemStatus === 'WIN' || itemStatus === 'LOSS') {
+        const settled = getItemSettlement(item, costConfig, performanceMode);
         totalExecutedCapital += settled.positionValueNtd;
         estimatedNtd += settled.netNtd;
       }
@@ -2387,7 +2388,9 @@ export default function App() {
           ) : viewMode === 'PNL' ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {filteredItems.map((item) => {
-                const settled = getItemSettlement(item, costConfig);
+                const itemStatus = getItemModeStatus(item);
+                const statusKey = performanceMode === 'PASSIVE' ? 'passiveStatus' : 'status';
+                const settled = getItemSettlement(item, costConfig, performanceMode);
                 const dirInfo = getDirectionDisplay(item);
                 return (
                   <div
@@ -2412,7 +2415,7 @@ export default function App() {
                         </span>
                       </div>
                       <div className="mt-1.5 text-xs font-mono text-slate-400">
-                        {item.status === 'WIN' || item.status === 'LOSS' ? (
+                        {itemStatus === 'WIN' || itemStatus === 'LOSS' ? (
                           <span
                             className={
                               settled.netPct >= 0
@@ -2424,7 +2427,7 @@ export default function App() {
                             {settled.netPct.toFixed(2)}% ({settled.netNtd > 0 ? '+' : ''}$
                             {settled.netNtd.toLocaleString()})
                           </span>
-                        ) : item.status === 'NO_TRADE' ? (
+                        ) : itemStatus === 'NO_TRADE' ? (
                           <span>未觸價・無操作</span>
                         ) : (
                           <span>盤中待驗證</span>
@@ -2439,11 +2442,11 @@ export default function App() {
                             type="button"
                             onClick={() =>
                               handleQuickUpdateItem(item.id, {
-                                status: item.status === 'WIN' ? 'PENDING' : 'WIN'
+                                [statusKey]: itemStatus === 'WIN' ? 'PENDING' : 'WIN'
                               })
                             }
                             className={`px-3 py-2 rounded-xl text-xs font-bold border transition ${
-                              item.status === 'WIN'
+                              itemStatus === 'WIN'
                                 ? 'bg-rose-500 text-white border-rose-400 shadow-md shadow-rose-500/20'
                                 : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-rose-300'
                             }`}
@@ -2454,11 +2457,11 @@ export default function App() {
                             type="button"
                             onClick={() =>
                               handleQuickUpdateItem(item.id, {
-                                status: item.status === 'LOSS' ? 'PENDING' : 'LOSS'
+                                [statusKey]: itemStatus === 'LOSS' ? 'PENDING' : 'LOSS'
                               })
                             }
                             className={`px-3 py-2 rounded-xl text-xs font-bold border transition ${
-                              item.status === 'LOSS'
+                              itemStatus === 'LOSS'
                                 ? 'bg-emerald-500 text-slate-950 border-emerald-400 shadow-md shadow-emerald-500/20'
                                 : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-emerald-300'
                             }`}
@@ -2469,11 +2472,11 @@ export default function App() {
                             type="button"
                             onClick={() =>
                               handleQuickUpdateItem(item.id, {
-                                status: item.status === 'NO_TRADE' ? 'PENDING' : 'NO_TRADE'
+                                [statusKey]: itemStatus === 'NO_TRADE' ? 'PENDING' : 'NO_TRADE'
                               })
                             }
                             className={`px-3 py-2 rounded-xl text-xs font-bold border transition ${
-                              item.status === 'NO_TRADE'
+                              itemStatus === 'NO_TRADE'
                                 ? 'bg-slate-700 text-white border-slate-500'
                                 : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-slate-200'
                             }`}
@@ -2504,22 +2507,22 @@ export default function App() {
                         </>
                       ) : (
                         <div>
-                          {item.status === 'WIN' && (
+                          {itemStatus === 'WIN' && (
                             <span className="px-3.5 py-1.5 rounded-xl bg-rose-500/20 text-rose-300 border border-rose-500/40 text-xs font-bold">
                               盈
                             </span>
                           )}
-                          {item.status === 'LOSS' && (
+                          {itemStatus === 'LOSS' && (
                             <span className="px-3.5 py-1.5 rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-xs font-bold">
                               虧
                             </span>
                           )}
-                          {item.status === 'NO_TRADE' && (
+                          {itemStatus === 'NO_TRADE' && (
                             <span className="px-3.5 py-1.5 rounded-xl bg-slate-800 text-slate-300 border border-slate-700 text-xs font-bold">
                               無操作
                             </span>
                           )}
-                          {item.status === 'PENDING' && (
+                          {itemStatus === 'PENDING' && (
                             <span className="px-3.5 py-1.5 rounded-xl bg-amber-500/15 text-amber-300 border border-amber-500/30 text-xs font-bold">
                               待驗證
                             </span>
@@ -2536,6 +2539,7 @@ export default function App() {
             <div className="bg-slate-900/95 border border-slate-800 rounded-2xl overflow-hidden shadow-lg divide-y divide-slate-800/80">
   {filteredItems.map((item) => {
     const dirInfo = getDirectionDisplay(item);
+    const modeChartUrl = getItemModeChartUrl(item);
     return (
       <div
         key={item.id}
@@ -2561,12 +2565,18 @@ export default function App() {
             </div>
 
             {/* 手機版專屬右側操作鈕（電腦版隱藏） */}
-            {(item.chartUrl || isAdminMode) && (
+            {(modeChartUrl || isAdminMode) && (
               <div className="flex lg:hidden items-center gap-1 shrink-0">
-                {item.chartUrl && (
+                {modeChartUrl && (
                   <button
                     type="button"
-                    onClick={() => setPreviewChartItem(item)}
+                    onClick={() =>
+                  setPreviewChartItem({
+                    ...item,
+                    chartUrl: modeChartUrl,
+                    modeLabel: performanceMode === 'PASSIVE' ? '不盯盤' : '盯盤'
+                  })
+                }
                     title="查看走勢圖"
                     className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30 text-[11px] font-semibold"
                   >
@@ -2625,12 +2635,18 @@ export default function App() {
         </div>
 
         {/* 電腦版專屬右側操作鈕（手機版隱藏） */}
-        {(item.chartUrl || isAdminMode) && (
+        {(modeChartUrl || isAdminMode) && (
           <div className="hidden lg:flex items-center gap-1 shrink-0">
-            {item.chartUrl && (
+            {modeChartUrl && (
               <button
                 type="button"
-                onClick={() => setPreviewChartItem(item)}
+                onClick={() =>
+                      setPreviewChartItem({
+                        ...item,
+                        chartUrl: modeChartUrl,
+                        modeLabel: performanceMode === 'PASSIVE' ? '不盯盤' : '盯盤'
+                      })
+                    }
                 title="查看走勢圖"
                 className="flex items-center gap-1 px-2 py-1 rounded bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-[11px] font-semibold transition"
               >
