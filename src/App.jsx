@@ -34,7 +34,11 @@ import {
   Cloud,
   Image as ImageIcon,
   ExternalLink,
-  Download
+  Download,
+  ChevronLeft,
+  ChevronRight,
+  Search,
+  AlertTriangle
 } from 'lucide-react';
 
 // =========================================================================
@@ -460,6 +464,116 @@ const getItemSettlement = (item, costConfig, performanceMode = 'ACTIVE') => {
   };
 };
 
+
+// 狀態顏色（台股慣例：盈=紅、虧=綠；無操作=灰、待驗證=黃）
+const STATUS_BADGE = {
+  WIN: 'bg-rose-500 text-white border-rose-300',
+  LOSS: 'bg-emerald-500 text-slate-950 border-emerald-300',
+  NO_TRADE: 'bg-slate-600 text-white border-slate-400',
+  PENDING: 'bg-amber-400 text-slate-950 border-amber-200'
+};
+const STATUS_LABEL = { WIN: '盈', LOSS: '虧', NO_TRADE: '無操作', PENDING: '待驗證' };
+
+// 資料檢查（只警告、不改資料）；mode 為目前績效模式
+const getItemWarnings = (item, costConfig, mode) => {
+  const warnings = [];
+  const status = mode === 'PASSIVE' ? item.passiveStatus || 'PENDING' : item.status || 'PENDING';
+  const entry = parseFloat(item.entryPrice) || 0;
+  const sl = parseFloat(item.slPrice) || 0;
+  const tp = parseFloat(item.tpPrice) || 0;
+  const dirs = getNormalizedDirections(item);
+  const isShortOnly = dirs.includes('SHORT') && !dirs.includes('LONG');
+  const isLongOnly = dirs.includes('LONG') && !dirs.includes('SHORT');
+  if (entry >= 400) warnings.push(`股價 ${entry} ≥ 400`);
+  const position = entry * (parseFloat(item.lots) || 1) * 1000;
+  if (position > 1500000) warnings.push(`單檔額度 $${Math.round(position).toLocaleString()} 超過 150 萬`);
+  if (sl <= 0) warnings.push('停損價為 0 或未設');
+  if (tp <= 0) warnings.push('停利價為 0 或未設');
+  if (entry > 0 && sl > 0) {
+    if (isLongOnly && sl >= entry) warnings.push('做多但停損價 ≥ 進場價（方向錯誤）');
+    if (isShortOnly && sl <= entry) warnings.push('做空但停損價 ≤ 進場價（方向錯誤）');
+    const slDist = Math.abs(((sl - entry) / entry) * 100);
+    if (slDist < 0.7 || slDist > 1.8) warnings.push(`停損距離 ${slDist.toFixed(2)}% 不在 0.7%–1.8%`);
+  }
+  if (entry > 0 && tp > 0) {
+    if (isLongOnly && tp <= entry) warnings.push('做多但停利價 ≤ 進場價（方向錯誤）');
+    if (isShortOnly && tp >= entry) warnings.push('做空但停利價 ≥ 進場價（方向錯誤）');
+  }
+  if (status === 'WIN' || status === 'LOSS') {
+    const settled = getItemSettlement(item, costConfig, mode);
+    if (status === 'WIN' && settled.netNtd < 0) warnings.push(`標記盈但結算損益為負（$${settled.netNtd.toLocaleString()}）`);
+    if (status === 'LOSS' && settled.netNtd > 0) warnings.push(`標記虧但結算損益為正（+$${settled.netNtd.toLocaleString()}）`);
+  }
+  const exitRaw = mode === 'PASSIVE' ? item.passiveExitPrice : item.actualExitPrice;
+  if (status === 'NO_TRADE' && parseFloat(exitRaw) > 0) warnings.push('無操作卻填了實際出場價');
+  return warnings;
+};
+
+// 盯盤 vs 不盯盤逐日累計損益對照圖（基本版）
+function CumulativeModeChart({ store, costConfig }) {
+  const series = useMemo(() => {
+    const dates = Object.keys(store).sort();
+    let cumActive = 0;
+    let cumPassive = 0;
+    const activePts = [];
+    const passivePts = [];
+    dates.forEach((date) => {
+      const items = store[date]?.items || [];
+      const hasActive = items.some((i) => i.status && i.status !== 'PENDING');
+      const hasPassive = items.some((i) => i.passiveStatus && i.passiveStatus !== 'PENDING');
+      if (hasActive) {
+        cumActive += items.reduce((a, i) => a + getItemSettlement(i, costConfig, 'ACTIVE').netNtd, 0);
+        activePts.push({ date, value: cumActive });
+      }
+      if (hasPassive) {
+        cumPassive += items.reduce((a, i) => a + getItemSettlement(i, costConfig, 'PASSIVE').netNtd, 0);
+        passivePts.push({ date, value: cumPassive });
+      }
+    });
+    return { activePts, passivePts };
+  }, [store, costConfig]);
+
+  const allDates = Array.from(new Set([...series.activePts, ...series.passivePts].map((d) => d.date))).sort();
+  if (allDates.length === 0) {
+    return <div className="py-8 text-center text-slate-500 text-sm">尚無已結算資料可繪製對照圖</div>;
+  }
+  const values = [...series.activePts, ...series.passivePts].map((d) => d.value).concat([0]);
+  const minV = Math.min(...values);
+  const maxV = Math.max(...values);
+  const span = maxV - minV || 1;
+  const W = 900, H = 280, PAD = 36;
+  const x = (date) => PAD + (allDates.indexOf(date) / Math.max(1, allDates.length - 1)) * (W - PAD * 2);
+  const y = (v) => H - PAD - ((v - minV) / span) * (H - PAD * 2);
+  const line = (pts) => pts.map((d) => `${x(d.date)},${y(d.value)}`).join(' ');
+  const fmt = (v) => `${v > 0 ? '+' : ''}$${Math.round(v).toLocaleString()}`;
+  const lastActive = series.activePts[series.activePts.length - 1];
+  const lastPassive = series.passivePts[series.passivePts.length - 1];
+  return (
+    <div>
+      <div className="flex flex-wrap items-center gap-4 text-xs mb-2">
+        <span className="flex items-center gap-1.5"><span className="inline-block w-4 h-1 rounded bg-sky-400" />盯盤累計{lastActive ? ` ${fmt(lastActive.value)}（至 ${lastActive.date}）` : '：無資料'}</span>
+        <span className="flex items-center gap-1.5"><span className="inline-block w-4 h-1 rounded bg-violet-400" />不盯盤累計{lastPassive ? ` ${fmt(lastPassive.value)}（至 ${lastPassive.date}）` : '：無資料'}</span>
+        <span className="text-slate-500">不盯盤僅計入已有不盯盤紀錄的日期，未輸入日期不畫平線</span>
+      </div>
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto" role="img" aria-label="盯盤與不盯盤累計損益對照圖">
+        <line x1={PAD} x2={W - PAD} y1={y(0)} y2={y(0)} stroke="#475569" strokeDasharray="4 4" />
+        <text x={4} y={y(maxV) + 4} fill="#94a3b8" fontSize="11" fontFamily="monospace">{fmt(maxV)}</text>
+        <text x={4} y={y(minV) + 4} fill="#94a3b8" fontSize="11" fontFamily="monospace">{fmt(minV)}</text>
+        <text x={PAD} y={H - 8} fill="#94a3b8" fontSize="11" fontFamily="monospace">{allDates[0]}</text>
+        <text x={W - PAD} y={H - 8} fill="#94a3b8" fontSize="11" fontFamily="monospace" textAnchor="end">{allDates[allDates.length - 1]}</text>
+        {series.activePts.length > 1 && <polyline points={line(series.activePts)} fill="none" stroke="#38bdf8" strokeWidth="2.5" />}
+        {series.passivePts.length > 1 && <polyline points={line(series.passivePts)} fill="none" stroke="#a78bfa" strokeWidth="2.5" />}
+        {series.activePts.map((d) => (
+          <circle key={`a-${d.date}`} cx={x(d.date)} cy={y(d.value)} r="3.5" fill="#38bdf8"><title>{`${d.date} 盯盤累計 ${fmt(d.value)}`}</title></circle>
+        ))}
+        {series.passivePts.map((d) => (
+          <circle key={`p-${d.date}`} cx={x(d.date)} cy={y(d.value)} r="3.5" fill="#a78bfa"><title>{`${d.date} 不盯盤累計 ${fmt(d.value)}`}</title></circle>
+        ))}
+      </svg>
+    </div>
+  );
+}
+
 const parseLineWatchlistText = (rawText) => {
   const lines = rawText
     .split('\n')
@@ -755,6 +869,10 @@ export default function App() {
   const [previewChartItem, setPreviewChartItem] = useState(null);
   const [pasteText, setPasteText] = useState('');
   const [toastMsg, setToastMsg] = useState(null);
+  const [historyQuery, setHistoryQuery] = useState('');
+  const [historyStart, setHistoryStart] = useState('');
+  const [historyEnd, setHistoryEnd] = useState('');
+  const [showWarnings, setShowWarnings] = useState(false);
 
   const latestPayloadRef = useRef({
     store,
@@ -1198,6 +1316,59 @@ export default function App() {
     const set = new Set([...Object.keys(store), selectedDate]);
     return Array.from(set).sort().reverse();
   }, [store, selectedDate]);
+
+  const datesWithItems = useMemo(
+    () => Object.keys(store).filter((d) => (store[d]?.items?.length || 0) > 0).sort(),
+    [store]
+  );
+  const prevDataDate = [...datesWithItems].reverse().find((d) => d < selectedDate) || null;
+  const nextDataDate = datesWithItems.find((d) => d > selectedDate) || null;
+
+  const dayWarnings = useMemo(() => {
+    const map = {};
+    const codeCount = {};
+    currentDayData.items.forEach((i) => { codeCount[i.code] = (codeCount[i.code] || 0) + 1; });
+    currentDayData.items.forEach((item) => {
+      const w = getItemWarnings(item, costConfig, performanceMode);
+      if (codeCount[item.code] > 1) w.push(`同日重複代碼 ${item.code}（${codeCount[item.code]} 檔）`);
+      if (w.length) map[item.id] = w;
+    });
+    const latest = getLatestDateWithItems(store);
+    let oldPendingCount = 0;
+    Object.keys(store).forEach((d) => {
+      if (latest && d < latest) {
+        oldPendingCount += (store[d]?.items || []).filter(
+          (i) => (performanceMode === 'PASSIVE' ? i.passiveStatus || 'PENDING' : i.status || 'PENDING') === 'PENDING'
+        ).length;
+      }
+    });
+    return { map, count: Object.values(map).reduce((a, w) => a + w.length, 0), oldPendingCount, latest };
+  }, [currentDayData.items, costConfig, performanceMode, store]);
+
+  const historyResults = useMemo(() => {
+    const q = historyQuery.trim().toLowerCase();
+    if (!q) return null;
+    const rows = [];
+    Object.keys(store).sort().reverse().forEach((date) => {
+      if (historyStart && date < historyStart) return;
+      if (historyEnd && date > historyEnd) return;
+      (store[date]?.items || []).forEach((item) => {
+        if (String(item.code).toLowerCase().includes(q) || String(item.name || '').toLowerCase().includes(q)) {
+          rows.push({ ...item, date });
+        }
+      });
+    });
+    const summarize = (mode) => {
+      const exec = rows.filter((r) => ['WIN', 'LOSS'].includes(mode === 'PASSIVE' ? r.passiveStatus : r.status));
+      const wins = exec.filter((r) => (mode === 'PASSIVE' ? r.passiveStatus : r.status) === 'WIN').length;
+      return {
+        executed: exec.length,
+        winRate: exec.length ? Math.round((wins / exec.length) * 1000) / 10 : 0,
+        netNtd: exec.reduce((a, r) => a + getItemSettlement(r, costConfig, mode).netNtd, 0)
+      };
+    };
+    return { rows, active: summarize('ACTIVE'), passive: summarize('PASSIVE') };
+  }, [historyQuery, historyStart, historyEnd, store, costConfig]);
 
   const updateDayData = useCallback(
     (updater, successToast = '', immediate = true) => {
@@ -1768,6 +1939,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 pb-16 font-sans selection:bg-amber-500/30 selection:text-amber-200">
+      <style>{`.font-mono, input[type="number"], input[type="date"] { font-variant-numeric: tabular-nums; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }`}</style>
       {toastMsg && (
         <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2 bg-slate-800 border border-amber-500/40 text-amber-200 px-4 py-3 rounded-xl shadow-2xl text-xs sm:text-sm font-medium animate-fade-in">
           <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
@@ -1882,7 +2054,8 @@ export default function App() {
             </div>
 
             {/* 交易日期選擇器 */}
-            <div className="flex items-center gap-1.5 bg-slate-900 border border-slate-700/80 rounded-xl px-3 py-1.5">
+            <div className="flex items-center gap-1 bg-slate-900 border border-slate-700/80 rounded-xl px-1.5 py-1">
+              <button type="button" disabled={!prevDataDate} onClick={() => prevDataDate && handleDateChange(prevDataDate)} title={prevDataDate ? `前一個有資料日期 ${prevDataDate}` : '沒有更早的有資料日期'} aria-label="前一天（有資料日期）" className="p-1.5 rounded-lg text-slate-300 hover:bg-slate-800 disabled:opacity-30 disabled:cursor-not-allowed transition"><ChevronLeft className="w-4 h-4" /></button>
               <Calendar className="w-4 h-4 text-amber-400 shrink-0" />
               <input
                 type="date"
@@ -1891,6 +2064,7 @@ export default function App() {
                 aria-label="選擇交易日期"
                 className="bg-transparent font-mono text-xs sm:text-sm font-bold text-white focus:outline-none cursor-pointer"
               />
+              <button type="button" disabled={!nextDataDate} onClick={() => nextDataDate && handleDateChange(nextDataDate)} title={nextDataDate ? `下一個有資料日期 ${nextDataDate}` : '沒有更晚的有資料日期'} aria-label="後一天（有資料日期）" className="p-1.5 rounded-lg text-slate-300 hover:bg-slate-800 disabled:opacity-30 disabled:cursor-not-allowed transition"><ChevronRight className="w-4 h-4" /></button>
             </div>
 
             {currentUser ? (
@@ -2067,9 +2241,9 @@ export default function App() {
 
       {/* 分頁一：每日標的清單 */}
       {activeTab === 'WATCHLIST' && (
-        <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-5 space-y-4">
+        <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-3 space-y-3">
           {viewMode !== 'LEVELS' && (
-            <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 bg-slate-900/80 border border-slate-800 rounded-2xl p-3.5">
+            <div className="grid grid-cols-2 lg:grid-cols-5 gap-2 bg-slate-900/80 border border-slate-800 rounded-2xl p-2.5 lg:sticky lg:top-[132px] lg:z-20 lg:shadow-lg">
               <div className="flex items-center justify-between lg:justify-start lg:gap-3 px-2">
                 <span className="text-xs text-slate-400">當日觸價進場</span>
                 <span className="font-mono text-base font-bold text-white">
@@ -2122,6 +2296,25 @@ export default function App() {
                   {dayStats.estimatedNtd.toLocaleString()} 元
                 </span>
               </div>
+            </div>
+          )}
+
+          {(dayWarnings.count > 0 || dayWarnings.oldPendingCount > 0) && (
+            <div className="bg-amber-500/10 border border-amber-500/40 rounded-2xl px-3 py-2 text-xs">
+              <button type="button" onClick={() => setShowWarnings((v) => !v)} className="flex items-center gap-1.5 font-bold text-amber-300">
+                <AlertTriangle className="w-4 h-4" />
+                資料檢查：當日 {dayWarnings.count} 項警告
+                {dayWarnings.oldPendingCount > 0 && <span className="font-normal text-amber-200/80">・舊日期尚有 {dayWarnings.oldPendingCount} 檔待驗證（摘要，不逐檔列）</span>}
+                <span className="text-slate-400 font-normal">{showWarnings ? '收合' : '點開看明細'}</span>
+              </button>
+              {showWarnings && (
+                <ul className="mt-2 space-y-1 text-amber-100/90">
+                  {currentDayData.items.filter((i) => dayWarnings.map[i.id]).map((i) => (
+                    <li key={i.id}><span className="font-mono font-bold">{i.code} {i.name}</span>：{dayWarnings.map[i.id].join('；')}</li>
+                  ))}
+                  {dayWarnings.count === 0 && <li>當日無警告；舊日期待驗證僅顯示數量摘要。</li>}
+                </ul>
+              )}
             </div>
           )}
 
@@ -2426,7 +2619,7 @@ export default function App() {
                 return (
                   <div
                     key={item.id}
-                    className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex items-center justify-between gap-3 shadow"
+                    className="bg-slate-900 border border-slate-800 rounded-2xl p-3 flex items-center justify-between gap-3 shadow"
                   >
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 flex-wrap">
@@ -2444,6 +2637,8 @@ export default function App() {
                         <span className="text-[11px] font-mono text-slate-400 bg-slate-950 px-1.5 py-0.5 rounded border border-slate-800">
                           {item.entryPrice}元・{item.lots || 1}張
                         </span>
+                        <span className={`px-1.5 py-0.5 rounded text-[11px] font-bold border ${STATUS_BADGE[itemStatus]}`}>{STATUS_LABEL[itemStatus]}</span>
+                        {dayWarnings.map[item.id] && <span title={dayWarnings.map[item.id].join('；')} className="text-amber-400"><AlertTriangle className="w-4 h-4" /></span>}
                       </div>
                       <div className="mt-1.5 text-xs font-mono text-slate-400">
                         {itemStatus === 'WIN' || itemStatus === 'LOSS' ? (
@@ -2508,7 +2703,7 @@ export default function App() {
                             }
                             className={`px-3 py-2 rounded-xl text-xs font-bold border transition ${
                               itemStatus === 'NO_TRADE'
-                                ? 'bg-slate-700 text-white border-slate-500'
+                                ? 'bg-slate-600 text-white border-slate-300 ring-2 ring-slate-400/60'
                                 : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-slate-200'
                             }`}
                           >
@@ -2715,7 +2910,7 @@ export default function App() {
   })}
 </div>
           ) : (
-            <div className="space-y-3">
+            <div className="space-y-2">
               {filteredItems.map((item) => {
                                const dirInfo = getDirectionDisplay(item);
                 const itemStatus = getItemModeStatus(item);
@@ -2737,12 +2932,12 @@ export default function App() {
                 return (
                   <div
                     key={item.id}
-                    className={`bg-slate-900/95 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-md hover:border-slate-700 transition ${
+                    className={`bg-slate-900/95 border border-slate-800 rounded-2xl p-3 sm:p-3.5 shadow-md hover:border-slate-700 transition ${
                       statusBorderMap[itemStatus] || ''
                     }`}
                   >
-                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
-                      <div className="lg:col-span-4 space-y-2">
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-center">
+                      <div className="lg:col-span-4 space-y-1.5">
                         <div className="flex items-center justify-between lg:justify-start gap-2.5">
                           <div className="flex items-center gap-2">
                             <span className="font-mono text-base sm:text-lg font-bold text-amber-300 bg-amber-500/10 px-2 py-0.5 rounded-lg border border-amber-500/20">
@@ -2751,6 +2946,8 @@ export default function App() {
                             <span className="text-base sm:text-lg font-bold text-white">
                               {item.name}
                             </span>
+                            <span className={`px-2 py-0.5 rounded-lg text-[11px] font-bold border ${STATUS_BADGE[itemStatus]}`}>{performanceMode === 'PASSIVE' ? '不盯盤' : '盯盤'}・{STATUS_LABEL[itemStatus]}</span>
+                            {dayWarnings.map[item.id] && <span title={dayWarnings.map[item.id].join('；')} className="text-amber-400"><AlertTriangle className="w-4 h-4" /></span>}
                           </div>
 
                           <button
@@ -2806,7 +3003,7 @@ export default function App() {
 
                         </div>
 
-                        <div className="bg-slate-950/70 border border-slate-800/90 rounded-xl p-2.5 space-y-1">
+                        <div className="bg-slate-950/70 border border-slate-800/90 rounded-xl p-2 space-y-0.5">
                           <div className="text-xs font-bold text-sky-300">
                             策略：{item.strategy}
                           </div>
@@ -2820,7 +3017,7 @@ export default function App() {
                         </div>
                       </div>
 
-                      <div className="lg:col-span-5 bg-slate-950/70 border border-slate-800/90 rounded-xl p-3 space-y-2.5">
+                      <div className="lg:col-span-5 bg-slate-950/70 border border-slate-800/90 rounded-xl p-2.5 space-y-2">
                         <div className="grid grid-cols-3 gap-2">
                           <div className="bg-slate-900 p-2 rounded-lg border border-slate-800">
                             <div className="flex items-center justify-between mb-1">
@@ -3087,7 +3284,7 @@ export default function App() {
                               }
                               className={`py-2 px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1 border transition ${
                                 itemStatus === 'WIN'
-                                  ? 'bg-rose-500 text-white border-rose-400 shadow-lg shadow-rose-500/25'
+                                  ? 'bg-rose-500 text-white border-rose-400 shadow-lg shadow-rose-500/40 ring-2 ring-rose-300/70'
                                   : 'bg-slate-950 text-slate-400 border-slate-800 hover:border-rose-500/40 hover:text-rose-300'
                               }`}
                             >
@@ -3104,7 +3301,7 @@ export default function App() {
                               }
                               className={`py-2 px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1 border transition ${
                                 itemStatus === 'LOSS'
-                                  ? 'bg-emerald-500 text-slate-950 border-emerald-400 shadow-lg shadow-emerald-500/25'
+                                  ? 'bg-emerald-500 text-slate-950 border-emerald-400 shadow-lg shadow-emerald-500/40 ring-2 ring-emerald-300/70'
                                   : 'bg-slate-950 text-slate-400 border-slate-800 hover:border-emerald-500/40 hover:text-emerald-300'
                               }`}
                             >
@@ -3121,7 +3318,7 @@ export default function App() {
                               }
                               className={`py-2 px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1 border transition ${
                                 itemStatus === 'NO_TRADE'
-                                  ? 'bg-slate-700 text-white border-slate-500'
+                                  ? 'bg-slate-600 text-white border-slate-300 ring-2 ring-slate-400/60'
                                   : 'bg-slate-950 text-slate-400 border-slate-800 hover:border-slate-600 hover:text-slate-200'
                               }`}
                             >
@@ -3353,6 +3550,70 @@ export default function App() {
                 累積進場成交值：${comprehensiveStats.totalCapitalNtd.toLocaleString()}
               </div>
             </div>
+          </div>
+
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-lg">
+            <h3 className="text-sm sm:text-base font-bold text-white mb-2">📈 盯盤 vs 不盯盤逐日累計損益</h3>
+            <CumulativeModeChart store={store} costConfig={costConfig} />
+          </div>
+
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-lg">
+            <h3 className="text-sm sm:text-base font-bold text-white mb-3 flex items-center gap-2"><Search className="w-4 h-4 text-amber-400" />歷史同標的查詢</h3>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <input type="text" value={historyQuery} onChange={(e) => setHistoryQuery(e.target.value)} placeholder="輸入代號或名稱關鍵字，如 6588 / 東典" aria-label="歷史標的搜尋" className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-400 w-64" />
+              <span className="text-slate-400">起</span>
+              <input type="date" value={historyStart} onChange={(e) => setHistoryStart(e.target.value)} aria-label="查詢開始日期" className="bg-slate-950 border border-slate-700 rounded-xl px-2 py-2 font-mono text-amber-300 focus:outline-none" />
+              <span className="text-slate-500">～</span>
+              <span className="text-slate-400">迄</span>
+              <input type="date" value={historyEnd} onChange={(e) => setHistoryEnd(e.target.value)} aria-label="查詢結束日期" className="bg-slate-950 border border-slate-700 rounded-xl px-2 py-2 font-mono text-amber-300 focus:outline-none" />
+              {(historyStart || historyEnd) && <button type="button" onClick={() => { setHistoryStart(''); setHistoryEnd(''); }} className="px-2.5 py-2 rounded-xl bg-slate-800 text-slate-300 hover:bg-slate-700">全部日期</button>}
+              <span className="text-slate-500">不選日期＝全部日期</span>
+            </div>
+            {historyResults && (
+              <div className="mt-3">
+                <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs font-mono text-slate-300 mb-2">
+                  <span>出現 {historyResults.rows.length} 次</span>
+                  <span>盯盤：進場 {historyResults.active.executed}・勝率 {historyResults.active.winRate}%・總損益 <b className={historyResults.active.netNtd >= 0 ? 'text-rose-400' : 'text-emerald-400'}>{historyResults.active.netNtd > 0 ? '+' : ''}${historyResults.active.netNtd.toLocaleString()}</b></span>
+                  <span>不盯盤：進場 {historyResults.passive.executed}・勝率 {historyResults.passive.winRate}%・總損益 <b className={historyResults.passive.netNtd >= 0 ? 'text-rose-400' : 'text-emerald-400'}>{historyResults.passive.netNtd > 0 ? '+' : ''}${historyResults.passive.netNtd.toLocaleString()}</b></span>
+                </div>
+                {historyResults.rows.length === 0 ? (
+                  <div className="py-6 text-center text-slate-500 text-sm">此範圍內查無符合標的</div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-sm font-mono">
+                      <thead><tr className="bg-slate-950/80 border-b border-slate-800 text-xs text-slate-400">
+                        <th className="py-2 px-3">日期</th><th className="py-2 px-3">標的</th><th className="py-2 px-3">方向／策略</th>
+                        <th className="py-2 px-3 text-right">進場</th><th className="py-2 px-3 text-right">停損／停利</th>
+                        <th className="py-2 px-3 text-center">盯盤</th><th className="py-2 px-3 text-right">盯盤結算</th>
+                        <th className="py-2 px-3 text-center">不盯盤</th><th className="py-2 px-3 text-right">不盯盤結算</th>
+                      </tr></thead>
+                      <tbody className="divide-y divide-slate-800/80">
+                        {historyResults.rows.map((rec) => {
+                          const aSt = rec.status || 'PENDING';
+                          const pSt = rec.passiveStatus || 'PENDING';
+                          const aSet = getItemSettlement(rec, costConfig, 'ACTIVE');
+                          const pSet = getItemSettlement(rec, costConfig, 'PASSIVE');
+                          const cell = (st, set) => ['WIN', 'LOSS'].includes(st) ? <span className={set.netNtd >= 0 ? 'text-rose-400 font-bold' : 'text-emerald-400 font-bold'}>{set.netPct > 0 ? '+' : ''}{set.netPct.toFixed(2)}% ({set.netNtd > 0 ? '+' : ''}${set.netNtd.toLocaleString()})</span> : <span className="text-slate-500">—</span>;
+                          return (
+                            <tr key={`${rec.date}-${rec.id}`} className="hover:bg-slate-800/40">
+                              <td className="py-2 px-3 text-xs text-slate-400">{rec.date}</td>
+                              <td className="py-2 px-3 font-sans font-bold text-white"><span className="font-mono text-amber-300 mr-1.5">{rec.code}</span>{rec.name}</td>
+                              <td className="py-2 px-3 font-sans text-xs text-slate-300">{getDirectionDisplay(rec).label}<div className="text-slate-500">{rec.strategy}</div></td>
+                              <td className="py-2 px-3 text-right">{rec.entryPrice}<span className="text-xs text-slate-400"> ×{rec.lots || 1}張</span></td>
+                              <td className="py-2 px-3 text-right text-xs text-slate-400">{rec.slPrice} / {rec.tpPrice}</td>
+                              <td className="py-2 px-3 text-center"><span className={`px-2 py-0.5 rounded text-[11px] font-bold border ${STATUS_BADGE[aSt]}`}>{STATUS_LABEL[aSt]}</span></td>
+                              <td className="py-2 px-3 text-right">{cell(aSt, aSet)}</td>
+                              <td className="py-2 px-3 text-center"><span className={`px-2 py-0.5 rounded text-[11px] font-bold border ${STATUS_BADGE[pSt]}`}>{STATUS_LABEL[pSt]}</span></td>
+                              <td className="py-2 px-3 text-right">{cell(pSt, pSet)}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-lg">
