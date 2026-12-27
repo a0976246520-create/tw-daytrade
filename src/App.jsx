@@ -67,6 +67,15 @@ function getDefaultTradingDateStr() {
   const d = String(now.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
 }
+// 取得資料中「有標的的最新日期」（開啟網頁時自動跳到該日）
+function getLatestDateWithItems(storeData) {
+  if (!storeData || typeof storeData !== 'object') return null;
+  const dates = Object.keys(storeData)
+    .filter((d) => (storeData[d]?.items?.length || 0) > 0)
+    .sort()
+    .reverse();
+  return dates[0] || null;
+}
 // 原生 Supabase Auth & PostgREST 輕量客戶端 (免安裝 @supabase/supabase-js 即可在任何環境編譯)
 const supabaseRest = {
   getStoredSession() {
@@ -726,7 +735,12 @@ export default function App() {
   const [manualReadOnlyPreview, setManualReadOnlyPreview] = useState(false);
   const isAdminMode = isAuthorizedAdmin && !manualReadOnlyPreview;
 
-  const [selectedDate, setSelectedDate] = useState(() => getDefaultTradingDateStr());
+  const [selectedDate, setSelectedDate] = useState(
+    () => getLatestDateWithItems(store) || getDefaultTradingDateStr()
+  );
+  // 使用者手動切換日期後，不再自動跳到最新資料日
+  const userChangedDateRef = useRef(false);
+  const hasAutoJumpedToLatestRef = useRef(false);
 
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [directionFilter, setDirectionFilter] = useState('ALL');
@@ -808,6 +822,13 @@ export default function App() {
       ) {
         setStore(remoteData.store);
         setSelectedDate((prev) => {
+          // 首次載入雲端資料時，自動跳到有標的的最新日期；
+          // 使用者已手動切換日期則不覆蓋，之後輪詢也不再自動跳
+          if (!userChangedDateRef.current && !hasAutoJumpedToLatestRef.current) {
+            hasAutoJumpedToLatestRef.current = true;
+            const latest = getLatestDateWithItems(remoteData.store);
+            if (latest) return latest;
+          }
           if (remoteData.store[prev]) return prev;
           const keys = Object.keys(remoteData.store).sort().reverse();
           return keys.includes(todayStr) ? todayStr : keys[0] || todayStr;
@@ -1205,6 +1226,7 @@ export default function App() {
 
   const handleDateChange = (newDate) => {
     if (!newDate) return;
+    userChangedDateRef.current = true;
     setSelectedDate(newDate);
     if (isAdminMode && !store[newDate]) {
       const nextStore = {
@@ -3363,6 +3385,7 @@ export default function App() {
                     <tr
                       key={row.date}
                       onClick={() => {
+                        userChangedDateRef.current = true;
                         setSelectedDate(row.date);
                         setActiveTab('WATCHLIST');
                       }}
