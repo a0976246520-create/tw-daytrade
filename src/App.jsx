@@ -817,6 +817,13 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('WATCHLIST');
   const [viewMode, setViewMode] = useState('ALL');
   const [performanceMode, setPerformanceMode] = useState('ACTIVE'); // ACTIVE: 盯盤, PASSIVE: 不盯盤
+  const [showMobileBar, setShowMobileBar] = useState(false); // 手機精簡固定列：往下滑才出現
+  useEffect(() => {
+    const onScroll = () => setShowMobileBar(window.scrollY > 240);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
    const getItemModeStatus = useCallback(
     (item, mode = performanceMode) =>
       mode === 'PASSIVE'
@@ -2238,6 +2245,28 @@ export default function App() {
           </nav>
         </div>
       </header>
+
+      {/* 手機精簡固定列：往下滑才出現，一行高度，日期切換＋模式切換＋當日淨損益 */}
+      <div
+        className={`sm:hidden fixed top-0 left-0 right-0 z-40 bg-slate-950/95 backdrop-blur-md border-b border-slate-800 shadow-lg transition-transform duration-200 ${
+          showMobileBar ? 'translate-y-0' : '-translate-y-full pointer-events-none'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-1.5 px-2 py-1.5">
+          <div className="flex items-center gap-0.5 shrink-0">
+            <button type="button" disabled={!prevDataDate} onClick={() => prevDataDate && handleDateChange(prevDataDate)} aria-label="前一天（有資料日期）" className="p-1 rounded-lg text-slate-300 active:bg-slate-800 disabled:opacity-30"><ChevronLeft className="w-4 h-4" /></button>
+            <span className="font-mono text-xs font-bold text-white">{selectedDate.slice(5).replace('-', '/')}</span>
+            <button type="button" disabled={!nextDataDate} onClick={() => nextDataDate && handleDateChange(nextDataDate)} aria-label="後一天（有資料日期）" className="p-1 rounded-lg text-slate-300 active:bg-slate-800 disabled:opacity-30"><ChevronRight className="w-4 h-4" /></button>
+          </div>
+          <div className="inline-flex bg-slate-900 p-0.5 rounded-lg border border-slate-800 shrink-0">
+            <button type="button" onClick={() => setPerformanceMode('ACTIVE')} className={`px-2 py-0.5 rounded-md text-[11px] font-bold transition ${performanceMode === 'ACTIVE' ? 'bg-sky-500 text-slate-950' : 'text-slate-400'}`}>盯盤</button>
+            <button type="button" onClick={() => setPerformanceMode('PASSIVE')} className={`px-2 py-0.5 rounded-md text-[11px] font-bold transition ${performanceMode === 'PASSIVE' ? 'bg-violet-500 text-white' : 'text-slate-400'}`}>不盯盤</button>
+          </div>
+          <span className={`font-mono text-xs font-extrabold shrink-0 ${dayStats.estimatedNtd > 0 ? 'text-rose-400' : dayStats.estimatedNtd < 0 ? 'text-emerald-400' : 'text-slate-300'}`}>
+            {dayStats.estimatedNtd > 0 ? '+' : ''}${dayStats.estimatedNtd.toLocaleString()}
+          </span>
+        </div>
+      </div>
 
       {/* 分頁一：每日標的清單 */}
       {activeTab === 'WATCHLIST' && (
