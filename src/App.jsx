@@ -2299,7 +2299,7 @@ export default function App() {
             </div>
           )}
 
-          {(dayWarnings.count > 0 || dayWarnings.oldPendingCount > 0) && (
+          {isAdminMode && (dayWarnings.count > 0 || dayWarnings.oldPendingCount > 0) && (
             <div className="bg-amber-500/10 border border-amber-500/40 rounded-2xl px-3 py-2 text-xs">
               <button type="button" onClick={() => setShowWarnings((v) => !v)} className="flex items-center gap-1.5 font-bold text-amber-300">
                 <AlertTriangle className="w-4 h-4" />
@@ -2638,7 +2638,7 @@ export default function App() {
                           {item.entryPrice}元・{item.lots || 1}張
                         </span>
                         <span className={`px-1.5 py-0.5 rounded text-[11px] font-bold border ${STATUS_BADGE[itemStatus]}`}>{STATUS_LABEL[itemStatus]}</span>
-                        {dayWarnings.map[item.id] && <span title={dayWarnings.map[item.id].join('；')} className="text-amber-400"><AlertTriangle className="w-4 h-4" /></span>}
+                        {isAdminMode && dayWarnings.map[item.id] && <span title={dayWarnings.map[item.id].join('；')} className="text-amber-400"><AlertTriangle className="w-4 h-4" /></span>}
                       </div>
                       <div className="mt-1.5 text-xs font-mono text-slate-400">
                         {itemStatus === 'WIN' || itemStatus === 'LOSS' ? (
@@ -2947,7 +2947,7 @@ export default function App() {
                               {item.name}
                             </span>
                             <span className={`px-2 py-0.5 rounded-lg text-[11px] font-bold border ${STATUS_BADGE[itemStatus]}`}>{performanceMode === 'PASSIVE' ? '不盯盤' : '盯盤'}・{STATUS_LABEL[itemStatus]}</span>
-                            {dayWarnings.map[item.id] && <span title={dayWarnings.map[item.id].join('；')} className="text-amber-400"><AlertTriangle className="w-4 h-4" /></span>}
+                            {isAdminMode && dayWarnings.map[item.id] && <span title={dayWarnings.map[item.id].join('；')} className="text-amber-400"><AlertTriangle className="w-4 h-4" /></span>}
                           </div>
 
                           <button
@@ -3017,11 +3017,11 @@ export default function App() {
                         </div>
                       </div>
 
-                      <div className="lg:col-span-5 bg-slate-950/70 border border-slate-800/90 rounded-xl p-2.5 space-y-2">
-                        <div className="grid grid-cols-3 gap-2">
-                          <div className="bg-slate-900 p-2 rounded-lg border border-slate-800">
-                            <div className="flex items-center justify-between mb-1">
-                              <label className="text-[11px] text-slate-400">
+                      <div className="lg:col-span-5 bg-slate-950/70 border border-slate-800/90 rounded-xl p-2 space-y-1.5">
+                        <div className="grid grid-cols-3 gap-1.5">
+                          <div className="bg-slate-900 px-2 py-1.5 rounded-lg border border-slate-800">
+                            <div className="flex items-center justify-between mb-0.5">
+                              <label className="text-[10px] sm:text-[11px] text-slate-400 whitespace-nowrap">
                                 預掛進場價
                               </label>
                               <div className="flex items-center gap-0.5 text-[10px] font-mono text-amber-300 bg-slate-950 px-1.5 py-0.5 rounded border border-slate-800">
@@ -3037,7 +3037,7 @@ export default function App() {
                                       })
                                     }
                                     aria-label="交易張數"
-                                    className="w-8 bg-transparent text-right font-bold text-amber-300 focus:outline-none"
+                                    className="w-6 bg-transparent text-right font-bold text-amber-300 focus:outline-none"
                                   />
                                 ) : (
                                   <span className="font-bold">{item.lots || 1}</span>
@@ -3062,14 +3062,14 @@ export default function App() {
                                 {item.entryPrice}
                               </div>
                             )}
-                            <div className="flex items-center justify-between text-[10px] text-slate-500 font-mono">
+                            <div className="mt-0.5 flex items-center justify-between gap-1 text-[10px] text-slate-500 font-mono whitespace-nowrap">
                               <span>比 1:{rrRatio}</span>
-                              <span>${settled.positionValueNtd.toLocaleString()}</span>
+                              <span className="text-[9px] sm:text-[10px]">${settled.positionValueNtd.toLocaleString()}</span>
                             </div>
                           </div>
 
-                          <div className="bg-slate-900 p-2 rounded-lg border border-slate-800">
-                            <div className="flex items-center justify-between mb-1">
+                          <div className="bg-slate-900 px-2 py-1.5 rounded-lg border border-slate-800">
+                            <div className="flex items-center justify-between mb-0.5">
                               <span className="text-[11px] text-emerald-400 font-medium">
                                 停損 SL
                               </span>
@@ -3123,15 +3123,15 @@ export default function App() {
                               </div>
                             )}
 
-                            <div className="mt-1 font-mono text-[11px] text-slate-400">
+                            <div className="mt-0.5 font-mono text-[11px] leading-tight text-slate-400 whitespace-nowrap">
                               {item.slMode === 'PERCENT'
                                 ? `觸價 ${item.slPrice}`
                                 : `約 ${item.slPercent}%`}
                             </div>
                           </div>
 
-                          <div className="bg-slate-900 p-2 rounded-lg border border-slate-800">
-                            <div className="flex items-center justify-between mb-1">
+                          <div className="bg-slate-900 px-2 py-1.5 rounded-lg border border-slate-800">
+                            <div className="flex items-center justify-between mb-0.5">
                               <span className="text-[11px] text-rose-400 font-medium">
                                 停利 TP
                               </span>
@@ -3185,7 +3185,7 @@ export default function App() {
                               </div>
                             )}
 
-                            <div className="mt-1 font-mono text-[11px] text-slate-400">
+                            <div className="mt-0.5 font-mono text-[11px] leading-tight text-slate-400 whitespace-nowrap">
                               {item.tpMode === 'PERCENT'
                                 ? `目標 ${item.tpPrice}`
                                 : `約 ${item.tpPercent}%`}
@@ -3243,7 +3243,7 @@ export default function App() {
                         )}
                       </div>
 
-                      <div className="lg:col-span-3 flex flex-col justify-between gap-2.5">
+                      <div className="lg:col-span-3 flex flex-col justify-between gap-1.5">
                         <div className="flex items-center justify-between">
                           <span className="text-xs font-medium text-slate-400">
                             盤後結果判定（{performanceMode === 'PASSIVE' ? '不盯盤' : '盯盤'}）
@@ -3282,7 +3282,7 @@ export default function App() {
                                   [statusKey]: itemStatus === 'WIN' ? 'PENDING' : 'WIN'
                                 })
                               }
-                              className={`py-2 px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1 border transition ${
+                              className={`py-1.5 px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1 border transition ${
                                 itemStatus === 'WIN'
                                   ? 'bg-rose-500 text-white border-rose-400 shadow-lg shadow-rose-500/40 ring-2 ring-rose-300/70'
                                   : 'bg-slate-950 text-slate-400 border-slate-800 hover:border-rose-500/40 hover:text-rose-300'
@@ -3299,7 +3299,7 @@ export default function App() {
                                   [statusKey]: itemStatus === 'LOSS' ? 'PENDING' : 'LOSS'
                                 })
                               }
-                              className={`py-2 px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1 border transition ${
+                              className={`py-1.5 px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1 border transition ${
                                 itemStatus === 'LOSS'
                                   ? 'bg-emerald-500 text-slate-950 border-emerald-400 shadow-lg shadow-emerald-500/40 ring-2 ring-emerald-300/70'
                                   : 'bg-slate-950 text-slate-400 border-slate-800 hover:border-emerald-500/40 hover:text-emerald-300'
@@ -3316,7 +3316,7 @@ export default function App() {
                                   [statusKey]: itemStatus === 'NO_TRADE' ? 'PENDING' : 'NO_TRADE'
                                 })
                               }
-                              className={`py-2 px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1 border transition ${
+                              className={`py-1.5 px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1 border transition ${
                                 itemStatus === 'NO_TRADE'
                                   ? 'bg-slate-600 text-white border-slate-300 ring-2 ring-slate-400/60'
                                   : 'bg-slate-950 text-slate-400 border-slate-800 hover:border-slate-600 hover:text-slate-200'
@@ -3327,7 +3327,7 @@ export default function App() {
                             </button>
                           </div>
                         ) : (
-                          <div className="py-2 px-3 rounded-xl bg-slate-950 border border-slate-800 text-center text-xs font-bold">
+                          <div className="py-1.5 px-3 rounded-xl bg-slate-950 border border-slate-800 text-center text-xs font-bold">
                             {itemStatus === 'WIN' && (
                               <span className="text-rose-400">🔴 結算：盈</span>
                             )}
@@ -3343,7 +3343,7 @@ export default function App() {
                           </div>
                         )}
 
-                        <div className="flex items-center justify-between bg-slate-950/80 px-2.5 py-2 rounded-lg border border-slate-800/80 text-xs">
+                        <div className="flex items-center justify-between bg-slate-950/80 px-2.5 py-1.5 rounded-lg border border-slate-800/80 text-xs">
                           <span className="text-slate-400">
                             {itemStatus === 'PENDING'
                               ? '狀態：盤中待驗證'
