@@ -2664,26 +2664,28 @@ export default function App() {
                 return (
                   <div
                     key={item.id}
-                    className="bg-slate-900 border border-slate-800 rounded-2xl px-3 py-2 flex items-center justify-between gap-2 shadow"
+                    className="bg-slate-900 border border-slate-800 rounded-2xl px-3 py-2 flex items-center justify-between gap-2 shadow h-full min-h-[84px]"
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="font-mono text-base font-bold text-amber-300 bg-amber-500/10 px-2 py-0.5 rounded-lg border border-amber-500/20">
+                      <div className="flex items-center gap-1.5 flex-nowrap">
+                        <span className="font-mono text-base font-bold text-amber-300 bg-amber-500/10 px-2 py-0.5 rounded-lg border border-amber-500/20 shrink-0">
                           {item.code}
                         </span>
                         <span className="text-base font-bold text-white truncate">
                           {item.name}
                         </span>
                         <span
-                          className={`px-1.5 py-0.5 rounded text-[11px] font-bold border ${dirInfo.badgeClass}`}
+                          className={`px-1.5 py-0.5 rounded text-[11px] font-bold border shrink-0 whitespace-nowrap ${dirInfo.badgeClass}`}
                         >
                           {dirInfo.shortLabel}
                         </span>
-                        <span className="text-[11px] font-mono text-slate-400 bg-slate-950 px-1.5 py-0.5 rounded border border-slate-800">
+                      </div>
+                      <div className="mt-1 flex items-center gap-1.5 flex-nowrap">
+                        <span className="text-[11px] font-mono text-slate-400 bg-slate-950 px-1.5 py-0.5 rounded border border-slate-800 shrink-0 whitespace-nowrap">
                           {item.entryPrice}元・{item.lots || 1}張
                         </span>
-                        <span className={`px-1.5 py-0.5 rounded text-[11px] font-bold border ${STATUS_BADGE[itemStatus]}`}>{STATUS_LABEL[itemStatus]}</span>
-                        {isAdminMode && dayWarnings.map[item.id] && <span title={dayWarnings.map[item.id].join('；')} className="text-amber-400"><AlertTriangle className="w-4 h-4" /></span>}
+                        <span className={`px-1.5 py-0.5 rounded text-[11px] font-bold border shrink-0 whitespace-nowrap ${STATUS_BADGE[itemStatus]}`}>{STATUS_LABEL[itemStatus]}</span>
+                        {isAdminMode && dayWarnings.map[item.id] && <span title={dayWarnings.map[item.id].join('；')} className="text-amber-400 shrink-0"><AlertTriangle className="w-4 h-4" /></span>}
                       </div>
                       <div className="mt-1 text-[11px] sm:text-xs font-mono text-slate-400 whitespace-nowrap">
                         {itemStatus === 'WIN' || itemStatus === 'LOSS' ? (
