@@ -3599,70 +3599,6 @@ export default function App() {
             </div>
           </div>
 
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-lg">
-            <h3 className="text-sm sm:text-base font-bold text-white mb-2">📈 盯盤 vs 不盯盤逐日累計損益</h3>
-            <CumulativeModeChart store={store} costConfig={costConfig} />
-          </div>
-
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-lg">
-            <h3 className="text-sm sm:text-base font-bold text-white mb-3 flex items-center gap-2"><Search className="w-4 h-4 text-amber-400" />歷史同標的查詢</h3>
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <input type="text" value={historyQuery} onChange={(e) => setHistoryQuery(e.target.value)} placeholder="輸入代號或名稱關鍵字，如 6588 / 東典" aria-label="歷史標的搜尋" className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-400 w-64" />
-              <span className="text-slate-400">起</span>
-              <input type="date" value={historyStart} onChange={(e) => setHistoryStart(e.target.value)} aria-label="查詢開始日期" className="bg-slate-950 border border-slate-700 rounded-xl px-2 py-2 font-mono text-amber-300 focus:outline-none" />
-              <span className="text-slate-500">～</span>
-              <span className="text-slate-400">迄</span>
-              <input type="date" value={historyEnd} onChange={(e) => setHistoryEnd(e.target.value)} aria-label="查詢結束日期" className="bg-slate-950 border border-slate-700 rounded-xl px-2 py-2 font-mono text-amber-300 focus:outline-none" />
-              {(historyStart || historyEnd) && <button type="button" onClick={() => { setHistoryStart(''); setHistoryEnd(''); }} className="px-2.5 py-2 rounded-xl bg-slate-800 text-slate-300 hover:bg-slate-700">全部日期</button>}
-              <span className="text-slate-500">不選日期＝全部日期</span>
-            </div>
-            {historyResults && (
-              <div className="mt-3">
-                <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs font-mono text-slate-300 mb-2">
-                  <span>出現 {historyResults.rows.length} 次</span>
-                  <span>盯盤：進場 {historyResults.active.executed}・勝率 {historyResults.active.winRate}%・總損益 <b className={historyResults.active.netNtd >= 0 ? 'text-rose-400' : 'text-emerald-400'}>{historyResults.active.netNtd > 0 ? '+' : ''}${historyResults.active.netNtd.toLocaleString()}</b></span>
-                  <span>不盯盤：進場 {historyResults.passive.executed}・勝率 {historyResults.passive.winRate}%・總損益 <b className={historyResults.passive.netNtd >= 0 ? 'text-rose-400' : 'text-emerald-400'}>{historyResults.passive.netNtd > 0 ? '+' : ''}${historyResults.passive.netNtd.toLocaleString()}</b></span>
-                </div>
-                {historyResults.rows.length === 0 ? (
-                  <div className="py-6 text-center text-slate-500 text-sm">此範圍內查無符合標的</div>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse text-sm font-mono">
-                      <thead><tr className="bg-slate-950/80 border-b border-slate-800 text-xs text-slate-400">
-                        <th className="py-2 px-3">日期</th><th className="py-2 px-3">標的</th><th className="py-2 px-3">方向／策略</th>
-                        <th className="py-2 px-3 text-right">進場</th><th className="py-2 px-3 text-right">停損／停利</th>
-                        <th className="py-2 px-3 text-center">盯盤</th><th className="py-2 px-3 text-right">盯盤結算</th>
-                        <th className="py-2 px-3 text-center">不盯盤</th><th className="py-2 px-3 text-right">不盯盤結算</th>
-                      </tr></thead>
-                      <tbody className="divide-y divide-slate-800/80">
-                        {historyResults.rows.map((rec) => {
-                          const aSt = rec.status || 'PENDING';
-                          const pSt = rec.passiveStatus || 'PENDING';
-                          const aSet = getItemSettlement(rec, costConfig, 'ACTIVE');
-                          const pSet = getItemSettlement(rec, costConfig, 'PASSIVE');
-                          const cell = (st, set) => ['WIN', 'LOSS'].includes(st) ? <span className={set.netNtd >= 0 ? 'text-rose-400 font-bold' : 'text-emerald-400 font-bold'}>{set.netPct > 0 ? '+' : ''}{set.netPct.toFixed(2)}% ({set.netNtd > 0 ? '+' : ''}${set.netNtd.toLocaleString()})</span> : <span className="text-slate-500">—</span>;
-                          return (
-                            <tr key={`${rec.date}-${rec.id}`} className="hover:bg-slate-800/40">
-                              <td className="py-2 px-3 text-xs text-slate-400">{rec.date}</td>
-                              <td className="py-2 px-3 font-sans font-bold text-white"><span className="font-mono text-amber-300 mr-1.5">{rec.code}</span>{rec.name}</td>
-                              <td className="py-2 px-3 font-sans text-xs text-slate-300">{getDirectionDisplay(rec).label}<div className="text-slate-500">{rec.strategy}</div></td>
-                              <td className="py-2 px-3 text-right">{rec.entryPrice}<span className="text-xs text-slate-400"> ×{rec.lots || 1}張</span></td>
-                              <td className="py-2 px-3 text-right text-xs text-slate-400">{rec.slPrice} / {rec.tpPrice}</td>
-                              <td className="py-2 px-3 text-center"><span className={`px-2 py-0.5 rounded text-[11px] font-bold border ${STATUS_BADGE[aSt]}`}>{STATUS_LABEL[aSt]}</span></td>
-                              <td className="py-2 px-3 text-right">{cell(aSt, aSet)}</td>
-                              <td className="py-2 px-3 text-center"><span className={`px-2 py-0.5 rounded text-[11px] font-bold border ${STATUS_BADGE[pSt]}`}>{STATUS_LABEL[pSt]}</span></td>
-                              <td className="py-2 px-3 text-right">{cell(pSt, pSet)}</td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-
           <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-lg">
             <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
               <h3 className="text-sm sm:text-base font-bold text-white">
@@ -3747,6 +3683,70 @@ export default function App() {
                 </tbody>
               </table>
             </div>
+          </div>
+
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-lg">
+            <h3 className="text-sm sm:text-base font-bold text-white mb-2">📈 盯盤 vs 不盯盤逐日累計損益</h3>
+            <CumulativeModeChart store={store} costConfig={costConfig} />
+          </div>
+
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-lg">
+            <h3 className="text-sm sm:text-base font-bold text-white mb-3 flex items-center gap-2"><Search className="w-4 h-4 text-amber-400" />歷史同標的查詢</h3>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <input type="text" value={historyQuery} onChange={(e) => setHistoryQuery(e.target.value)} placeholder="輸入代號或名稱關鍵字，如 6588 / 東典" aria-label="歷史標的搜尋" className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-400 w-64" />
+              <span className="text-slate-400">起</span>
+              <input type="date" value={historyStart} onChange={(e) => setHistoryStart(e.target.value)} aria-label="查詢開始日期" className="bg-slate-950 border border-slate-700 rounded-xl px-2 py-2 font-mono text-amber-300 focus:outline-none" />
+              <span className="text-slate-500">～</span>
+              <span className="text-slate-400">迄</span>
+              <input type="date" value={historyEnd} onChange={(e) => setHistoryEnd(e.target.value)} aria-label="查詢結束日期" className="bg-slate-950 border border-slate-700 rounded-xl px-2 py-2 font-mono text-amber-300 focus:outline-none" />
+              {(historyStart || historyEnd) && <button type="button" onClick={() => { setHistoryStart(''); setHistoryEnd(''); }} className="px-2.5 py-2 rounded-xl bg-slate-800 text-slate-300 hover:bg-slate-700">全部日期</button>}
+              <span className="text-slate-500">不選日期＝全部日期</span>
+            </div>
+            {historyResults && (
+              <div className="mt-3">
+                <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs font-mono text-slate-300 mb-2">
+                  <span>出現 {historyResults.rows.length} 次</span>
+                  <span>盯盤：進場 {historyResults.active.executed}・勝率 {historyResults.active.winRate}%・總損益 <b className={historyResults.active.netNtd >= 0 ? 'text-rose-400' : 'text-emerald-400'}>{historyResults.active.netNtd > 0 ? '+' : ''}${historyResults.active.netNtd.toLocaleString()}</b></span>
+                  <span>不盯盤：進場 {historyResults.passive.executed}・勝率 {historyResults.passive.winRate}%・總損益 <b className={historyResults.passive.netNtd >= 0 ? 'text-rose-400' : 'text-emerald-400'}>{historyResults.passive.netNtd > 0 ? '+' : ''}${historyResults.passive.netNtd.toLocaleString()}</b></span>
+                </div>
+                {historyResults.rows.length === 0 ? (
+                  <div className="py-6 text-center text-slate-500 text-sm">此範圍內查無符合標的</div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-sm font-mono">
+                      <thead><tr className="bg-slate-950/80 border-b border-slate-800 text-xs text-slate-400">
+                        <th className="py-2 px-3">日期</th><th className="py-2 px-3">標的</th><th className="py-2 px-3">方向／策略</th>
+                        <th className="py-2 px-3 text-right">進場</th><th className="py-2 px-3 text-right">停損／停利</th>
+                        <th className="py-2 px-3 text-center">盯盤</th><th className="py-2 px-3 text-right">盯盤結算</th>
+                        <th className="py-2 px-3 text-center">不盯盤</th><th className="py-2 px-3 text-right">不盯盤結算</th>
+                      </tr></thead>
+                      <tbody className="divide-y divide-slate-800/80">
+                        {historyResults.rows.map((rec) => {
+                          const aSt = rec.status || 'PENDING';
+                          const pSt = rec.passiveStatus || 'PENDING';
+                          const aSet = getItemSettlement(rec, costConfig, 'ACTIVE');
+                          const pSet = getItemSettlement(rec, costConfig, 'PASSIVE');
+                          const cell = (st, set) => ['WIN', 'LOSS'].includes(st) ? <span className={set.netNtd >= 0 ? 'text-rose-400 font-bold' : 'text-emerald-400 font-bold'}>{set.netPct > 0 ? '+' : ''}{set.netPct.toFixed(2)}% ({set.netNtd > 0 ? '+' : ''}${set.netNtd.toLocaleString()})</span> : <span className="text-slate-500">—</span>;
+                          return (
+                            <tr key={`${rec.date}-${rec.id}`} className="hover:bg-slate-800/40">
+                              <td className="py-2 px-3 text-xs text-slate-400">{rec.date}</td>
+                              <td className="py-2 px-3 font-sans font-bold text-white"><span className="font-mono text-amber-300 mr-1.5">{rec.code}</span>{rec.name}</td>
+                              <td className="py-2 px-3 font-sans text-xs text-slate-300">{getDirectionDisplay(rec).label}<div className="text-slate-500">{rec.strategy}</div></td>
+                              <td className="py-2 px-3 text-right">{rec.entryPrice}<span className="text-xs text-slate-400"> ×{rec.lots || 1}張</span></td>
+                              <td className="py-2 px-3 text-right text-xs text-slate-400">{rec.slPrice} / {rec.tpPrice}</td>
+                              <td className="py-2 px-3 text-center"><span className={`px-2 py-0.5 rounded text-[11px] font-bold border ${STATUS_BADGE[aSt]}`}>{STATUS_LABEL[aSt]}</span></td>
+                              <td className="py-2 px-3 text-right">{cell(aSt, aSet)}</td>
+                              <td className="py-2 px-3 text-center"><span className={`px-2 py-0.5 rounded text-[11px] font-bold border ${STATUS_BADGE[pSt]}`}>{STATUS_LABEL[pSt]}</span></td>
+                              <td className="py-2 px-3 text-right">{cell(pSt, pSet)}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-lg">
