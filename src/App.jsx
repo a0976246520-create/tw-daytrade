@@ -853,6 +853,22 @@ export default function App() {
     return unlockedCode === GROUP_PASSCODE;
   }, [unlockedCode, isAuthorizedAdmin]);
 
+  // 電腦版統計列固定：即時量測頂部導覽列實際高度，統計列貼齊其下方，避免寫死高度造成重疊/跳動
+  const headerRef = useRef(null);
+  const [headerHeight, setHeaderHeight] = useState(132);
+  useEffect(() => {
+    const el = headerRef.current;
+    if (!el) return undefined;
+    const update = () => setHeaderHeight(Math.round(el.getBoundingClientRect().height));
+    update();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', update);
+      return () => window.removeEventListener('resize', update);
+    }
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [isGroupUnlocked]);
   const [manualReadOnlyPreview, setManualReadOnlyPreview] = useState(false);
   const isAdminMode = isAuthorizedAdmin && !manualReadOnlyPreview;
 
@@ -1978,7 +1994,7 @@ export default function App() {
       )}
 
       {/* 頂部導覽與全域設定列 */}
-      <header className="sm:sticky sm:top-0 z-30 bg-slate-950/90 backdrop-blur-md border-b border-slate-800/90">
+      <header ref={headerRef} className="sm:sticky sm:top-0 z-30 bg-slate-950/95 backdrop-blur-md border-b border-slate-800/90">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
@@ -2272,7 +2288,7 @@ export default function App() {
       {activeTab === 'WATCHLIST' && (
         <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-3 space-y-3">
           {viewMode !== 'LEVELS' && (
-            <div className="grid grid-cols-2 lg:grid-cols-5 gap-2 bg-slate-900/80 border border-slate-800 rounded-2xl p-2.5 lg:sticky lg:top-[132px] lg:z-20 lg:shadow-lg">
+            <div style={{ '--app-header-height': `${headerHeight}px` }} className="grid grid-cols-2 lg:grid-cols-5 gap-2 bg-slate-900 border border-slate-800 rounded-2xl p-2.5 lg:sticky lg:top-[calc(var(--app-header-height)+8px)] lg:z-20 lg:shadow-lg lg:shadow-black/40">
               <div className="flex items-center justify-between lg:justify-start lg:gap-3 px-2">
                 <span className="text-xs text-slate-400">當日觸價進場</span>
                 <span className="font-mono text-base font-bold text-white">
