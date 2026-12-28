@@ -474,14 +474,14 @@ const STATUS_BADGE = {
 };
 const STATUS_LABEL = { WIN: '盈', LOSS: '虧', NO_TRADE: '無操作', PENDING: '待驗證' };
 
-// 無操作原因分類（僅兩類；舊資料無此欄位視為未分類）
+// 無操作原因分類（僅兩類；欄位為空含舊資料一律預設未到關鍵位，只需改點盤前刪單）
 const NO_TRADE_REASONS = [
   { key: 'NOT_REACHED', label: '未到關鍵位' },
   { key: 'PREMARKET_DELETE', label: '盤前刪單' }
 ];
 const getItemModeNoTradeReason = (item, mode = 'ACTIVE') => {
   const value = mode === 'PASSIVE' ? item.passiveNoTradeReason : item.noTradeReason;
-  return NO_TRADE_REASONS.some((r) => r.key === value) ? value : '';
+  return value === 'PREMARKET_DELETE' ? value : 'NOT_REACHED';
 };
 const getNoTradeReasonLabel = (reasonKey) =>
   NO_TRADE_REASONS.find((r) => r.key === reasonKey)?.label || '';
@@ -1648,9 +1648,6 @@ export default function App() {
       ).length,
       PREMARKET_DELETE: totalNoTrades.filter(
         (i) => getItemModeNoTradeReason(i, performanceMode) === 'PREMARKET_DELETE'
-      ).length,
-      UNCLASSIFIED: totalNoTrades.filter(
-        (i) => getItemModeNoTradeReason(i, performanceMode) === ''
       ).length
     };
     const totalExecuted = totalWins.length + totalLosses.length;
@@ -1771,14 +1768,13 @@ export default function App() {
     );
   };
 
-  // 無操作原因小標籤：僅無操作時顯示；管理員可點選/再點取消，群友唯讀只看已選原因
+  // 無操作原因小標籤：僅無操作時顯示，預設未到關鍵位高亮；管理員點選切換，群友唯讀只看原因
   const renderNoTradeReasonChips = (item, itemStatus, variant = 'row') => {
     if (itemStatus !== 'NO_TRADE') return null;
     const reasonKey =
       performanceMode === 'PASSIVE' ? 'passiveNoTradeReason' : 'noTradeReason';
     const currentReason = getItemModeNoTradeReason(item, performanceMode);
     if (!isAdminMode) {
-      if (!currentReason) return null;
       return (
         <span className="px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 text-[11px] font-bold whitespace-nowrap">
           {getNoTradeReasonLabel(currentReason)}
@@ -1792,9 +1788,7 @@ export default function App() {
             key={reason.key}
             type="button"
             onClick={() =>
-              handleQuickUpdateItem(item.id, {
-                [reasonKey]: currentReason === reason.key ? '' : reason.key
-              })
+              handleQuickUpdateItem(item.id, { [reasonKey]: reason.key })
             }
             className={`px-2 py-0.5 rounded-full text-[11px] font-bold border whitespace-nowrap transition ${
               currentReason === reason.key
@@ -2766,9 +2760,7 @@ export default function App() {
                           <span>
                             {getItemModeNoTradeReason(item, performanceMode) === 'PREMARKET_DELETE'
                               ? '盤前刪單・無操作'
-                              : getItemModeNoTradeReason(item, performanceMode) === 'NOT_REACHED'
-                              ? '未觸價・無操作'
-                              : '無操作'}
+                              : '未觸價・無操作'}
                           </span>
                         ) : (
                           <span>盤中待驗證</span>
@@ -3478,9 +3470,7 @@ export default function App() {
                               : itemStatus === 'NO_TRADE'
                               ? getItemModeNoTradeReason(item, performanceMode) === 'PREMARKET_DELETE'
                                 ? '盤前條件差・手動刪單'
-                                : getItemModeNoTradeReason(item, performanceMode) === 'NOT_REACHED'
-                                ? '未到關鍵位不進場'
-                                : '無操作'
+                                : '未到關鍵位不進場'
                               : '結算報酬：'}
                           </span>
                           {itemStatus === 'WIN' || itemStatus === 'LOSS' ? (
@@ -3698,9 +3688,6 @@ export default function App() {
                 {comprehensiveStats.noTradeReasonCounts.PREMARKET_DELETE}
               </b>{' '}
               檔
-            </span>
-            <span className="font-mono text-slate-400">
-              未分類 {comprehensiveStats.noTradeReasonCounts.UNCLASSIFIED} 檔
             </span>
             <span className="font-mono text-slate-500">
               共 {comprehensiveStats.noTradeCount} 檔
