@@ -2448,9 +2448,9 @@ export default function App() {
             {/* 當日大盤與櫃買 TradingView 走勢圖連結 */}
 {(currentDayData?.taiexTvUrl || currentDayData?.otcTvUrl || isAdminMode) && (
   <div className="mb-3 bg-slate-900/90 border border-slate-800 rounded-2xl p-3 sm:p-4 shadow-lg">
-    <div className="flex items-center justify-between mb-3">
-      <div className="flex items-center gap-2">
-        <span className="text-sm font-bold text-white">
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 mb-3">
+      <div className="flex items-center gap-2 shrink-0">
+        <span className="text-[13px] sm:text-sm font-bold text-white whitespace-nowrap">
           當日大盤 / 櫃買走勢圖 (TradingView)
         </span>
       </div>
@@ -2462,14 +2462,14 @@ export default function App() {
     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
       {/* 欄位 1：加權指數（大盤） */}
       <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-3 space-y-2">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-bold text-amber-300">大盤（加權/台指）</span>
+        <div className="flex items-center justify-between gap-2 min-h-[18px]">
+          <span className="text-[11px] sm:text-xs font-bold text-amber-300 whitespace-nowrap shrink-0">大盤（加權/台指）</span>
           {currentDayData?.taiexTvUrl && (
             <a
               href={currentDayData.taiexTvUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="text-[11px] text-sky-400 hover:underline"
+              className="text-[11px] text-sky-400 hover:underline whitespace-nowrap shrink-0"
             >
               另開原圖 ↗
             </a>
@@ -2516,14 +2516,14 @@ export default function App() {
 
       {/* 欄位 2：櫃買指數（OTC） */}
       <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-3 space-y-2">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-bold text-emerald-300">櫃買（OTC 指數）</span>
+        <div className="flex items-center justify-between gap-2 min-h-[18px]">
+          <span className="text-[11px] sm:text-xs font-bold text-emerald-300 whitespace-nowrap shrink-0">櫃買（OTC 指數）</span>
           {currentDayData?.otcTvUrl && (
             <a
               href={currentDayData.otcTvUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="text-[11px] text-sky-400 hover:underline"
+              className="text-[11px] text-sky-400 hover:underline whitespace-nowrap shrink-0"
             >
               另開原圖 ↗
             </a>
