@@ -2655,7 +2655,7 @@ export default function App() {
               )}
             </div>
           ) : viewMode === 'PNL' ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
               {filteredItems.map((item) => {
                 const itemStatus = getItemModeStatus(item);
                 const statusKey = performanceMode === 'PASSIVE' ? 'passiveStatus' : 'status';
@@ -2664,9 +2664,9 @@ export default function App() {
                 return (
                   <div
                     key={item.id}
-                    className="bg-slate-900 border border-slate-800 rounded-2xl p-3 flex items-center justify-between gap-3 shadow"
+                    className="bg-slate-900 border border-slate-800 rounded-2xl px-3 py-2 flex items-center justify-between gap-2 shadow"
                   >
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="font-mono text-base font-bold text-amber-300 bg-amber-500/10 px-2 py-0.5 rounded-lg border border-amber-500/20">
                           {item.code}
@@ -2685,13 +2685,13 @@ export default function App() {
                         <span className={`px-1.5 py-0.5 rounded text-[11px] font-bold border ${STATUS_BADGE[itemStatus]}`}>{STATUS_LABEL[itemStatus]}</span>
                         {isAdminMode && dayWarnings.map[item.id] && <span title={dayWarnings.map[item.id].join('；')} className="text-amber-400"><AlertTriangle className="w-4 h-4" /></span>}
                       </div>
-                      <div className="mt-1.5 text-xs font-mono text-slate-400">
+                      <div className="mt-1 text-[11px] sm:text-xs font-mono text-slate-400 whitespace-nowrap">
                         {itemStatus === 'WIN' || itemStatus === 'LOSS' ? (
                           <span
                             className={
                               settled.netPct >= 0
-                                ? 'text-rose-400 font-bold'
-                                : 'text-emerald-400 font-bold'
+                                ? 'text-rose-400 font-bold whitespace-nowrap'
+                                : 'text-emerald-400 font-bold whitespace-nowrap'
                             }
                           >
                             結算報酬：{settled.netPct > 0 ? '+' : ''}
@@ -2716,7 +2716,7 @@ export default function App() {
                                 [statusKey]: itemStatus === 'WIN' ? 'PENDING' : 'WIN'
                               })
                             }
-                            className={`px-3 py-2 rounded-xl text-xs font-bold border transition ${
+                            className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition ${
                               itemStatus === 'WIN'
                                 ? 'bg-rose-500 text-white border-rose-400 shadow-md shadow-rose-500/20'
                                 : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-rose-300'
@@ -2731,7 +2731,7 @@ export default function App() {
                                 [statusKey]: itemStatus === 'LOSS' ? 'PENDING' : 'LOSS'
                               })
                             }
-                            className={`px-3 py-2 rounded-xl text-xs font-bold border transition ${
+                            className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition ${
                               itemStatus === 'LOSS'
                                 ? 'bg-emerald-500 text-slate-950 border-emerald-400 shadow-md shadow-emerald-500/20'
                                 : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-emerald-300'
@@ -2746,7 +2746,7 @@ export default function App() {
                                 [statusKey]: itemStatus === 'NO_TRADE' ? 'PENDING' : 'NO_TRADE'
                               })
                             }
-                            className={`px-3 py-2 rounded-xl text-xs font-bold border transition ${
+                            className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition ${
                               itemStatus === 'NO_TRADE'
                                 ? 'bg-slate-600 text-white border-slate-300 ring-2 ring-slate-400/60'
                                 : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-slate-200'
