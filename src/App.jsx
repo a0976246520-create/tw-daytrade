@@ -474,6 +474,18 @@ const STATUS_BADGE = {
 };
 const STATUS_LABEL = { WIN: '盈', LOSS: '虧', NO_TRADE: '無操作', PENDING: '待驗證' };
 
+// 無操作原因分類（僅兩類；舊資料無此欄位視為未分類）
+const NO_TRADE_REASONS = [
+  { key: 'NOT_REACHED', label: '未到關鍵位' },
+  { key: 'PREMARKET_DELETE', label: '盤前刪單' }
+];
+const getItemModeNoTradeReason = (item, mode = 'ACTIVE') => {
+  const value = mode === 'PASSIVE' ? item.passiveNoTradeReason : item.noTradeReason;
+  return NO_TRADE_REASONS.some((r) => r.key === value) ? value : '';
+};
+const getNoTradeReasonLabel = (reasonKey) =>
+  NO_TRADE_REASONS.find((r) => r.key === reasonKey)?.label || '';
+
 // 資料檢查（只警告、不改資料）；mode 為目前績效模式
 const getItemWarnings = (item, costConfig, mode) => {
   const warnings = [];
@@ -1630,6 +1642,17 @@ export default function App() {
         const totalWins = allTargetItems.filter((i) => getItemModeStatus(i) === 'WIN');
     const totalLosses = allTargetItems.filter((i) => getItemModeStatus(i) === 'LOSS');
     const totalNoTrades = allTargetItems.filter((i) => getItemModeStatus(i) === 'NO_TRADE');
+    const noTradeReasonCounts = {
+      NOT_REACHED: totalNoTrades.filter(
+        (i) => getItemModeNoTradeReason(i, performanceMode) === 'NOT_REACHED'
+      ).length,
+      PREMARKET_DELETE: totalNoTrades.filter(
+        (i) => getItemModeNoTradeReason(i, performanceMode) === 'PREMARKET_DELETE'
+      ).length,
+      UNCLASSIFIED: totalNoTrades.filter(
+        (i) => getItemModeNoTradeReason(i, performanceMode) === ''
+      ).length
+    };
     const totalExecuted = totalWins.length + totalLosses.length;
     const overallWinRate =
       totalExecuted > 0
@@ -1683,6 +1706,7 @@ export default function App() {
       winCount: totalWins.length,
       lossCount: totalLosses.length,
       noTradeCount: totalNoTrades.length,
+      noTradeReasonCounts,
       overallWinRate,
       avgWinPct,
       avgLossPct,
@@ -1744,6 +1768,44 @@ export default function App() {
       }),
       '',
       false
+    );
+  };
+
+  // 無操作原因小標籤：僅無操作時顯示；管理員可點選/再點取消，群友唯讀只看已選原因
+  const renderNoTradeReasonChips = (item, itemStatus, variant = 'row') => {
+    if (itemStatus !== 'NO_TRADE') return null;
+    const reasonKey =
+      performanceMode === 'PASSIVE' ? 'passiveNoTradeReason' : 'noTradeReason';
+    const currentReason = getItemModeNoTradeReason(item, performanceMode);
+    if (!isAdminMode) {
+      if (!currentReason) return null;
+      return (
+        <span className="px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 text-[11px] font-bold whitespace-nowrap">
+          {getNoTradeReasonLabel(currentReason)}
+        </span>
+      );
+    }
+    return (
+      <div className={variant === 'grid' ? 'grid grid-cols-2 gap-1.5' : 'flex items-center gap-1'}>
+        {NO_TRADE_REASONS.map((reason) => (
+          <button
+            key={reason.key}
+            type="button"
+            onClick={() =>
+              handleQuickUpdateItem(item.id, {
+                [reasonKey]: currentReason === reason.key ? '' : reason.key
+              })
+            }
+            className={`px-2 py-0.5 rounded-full text-[11px] font-bold border whitespace-nowrap transition ${
+              currentReason === reason.key
+                ? 'bg-amber-500 text-slate-950 border-amber-300 ring-2 ring-amber-400/50'
+                : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-amber-300 hover:border-amber-500/40'
+            }`}
+          >
+            {reason.label}
+          </button>
+        ))}
+      </div>
     );
   };
 
@@ -2701,14 +2763,21 @@ export default function App() {
                             {settled.netNtd.toLocaleString()})
                           </span>
                         ) : itemStatus === 'NO_TRADE' ? (
-                          <span>未觸價・無操作</span>
+                          <span>
+                            {getItemModeNoTradeReason(item, performanceMode) === 'PREMARKET_DELETE'
+                              ? '盤前刪單・無操作'
+                              : getItemModeNoTradeReason(item, performanceMode) === 'NOT_REACHED'
+                              ? '未觸價・無操作'
+                              : '無操作'}
+                          </span>
                         ) : (
                           <span>盤中待驗證</span>
                         )}
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1 shrink-0">
+                    <div className="flex flex-col items-end gap-1 shrink-0">
+                      <div className="flex items-center gap-1">
                       {isAdminMode ? (
                         <>
                           <button
@@ -2802,6 +2871,8 @@ export default function App() {
                           )}
                         </div>
                       )}
+                      </div>
+                      {renderNoTradeReasonChips(item, itemStatus)}
                     </div>
                   </div>
                 );
@@ -3382,7 +3453,15 @@ export default function App() {
                               <span className="text-emerald-400">🟢 結算：虧</span>
                             )}
                             {itemStatus === 'NO_TRADE' && (
-                              <span className="text-slate-400">⚪ 結算：無操作</span>
+                              <span className="text-slate-400">
+                                ⚪ 結算：無操作
+                                {getNoTradeReasonLabel(
+                                  getItemModeNoTradeReason(item, performanceMode)
+                                ) &&
+                                  `（${getNoTradeReasonLabel(
+                                    getItemModeNoTradeReason(item, performanceMode)
+                                  )}）`}
+                              </span>
                             )}
                             {itemStatus === 'PENDING' && (
                               <span className="text-amber-300">⏳ 盤中待驗證</span>
@@ -3390,12 +3469,18 @@ export default function App() {
                           </div>
                         )}
 
+                        {isAdminMode && renderNoTradeReasonChips(item, itemStatus, 'grid')}
+
                         <div className="flex items-center justify-between bg-slate-950/80 px-2.5 py-1.5 rounded-lg border border-slate-800/80 text-xs">
                           <span className="text-slate-400">
                             {itemStatus === 'PENDING'
                               ? '狀態：盤中待驗證'
                               : itemStatus === 'NO_TRADE'
-                              ? '未到關鍵位不進場'
+                              ? getItemModeNoTradeReason(item, performanceMode) === 'PREMARKET_DELETE'
+                                ? '盤前條件差・手動刪單'
+                                : getItemModeNoTradeReason(item, performanceMode) === 'NOT_REACHED'
+                                ? '未到關鍵位不進場'
+                                : '無操作'
                               : '結算報酬：'}
                           </span>
                           {itemStatus === 'WIN' || itemStatus === 'LOSS' ? (
@@ -3535,7 +3620,7 @@ export default function App() {
                 </span>
               </div>
               <div className="mt-2 text-xs text-slate-400">
-                無操作 (未到關鍵位)：{comprehensiveStats.noTradeCount} 檔
+                無操作：{comprehensiveStats.noTradeCount} 檔
               </div>
             </div>
 
@@ -3597,6 +3682,29 @@ export default function App() {
                 累積進場成交值：${comprehensiveStats.totalCapitalNtd.toLocaleString()}
               </div>
             </div>
+          </div>
+
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl px-5 py-3.5 shadow-lg flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs sm:text-sm">
+            <span className="font-bold text-white">
+              ⚪ 無操作原因分布（{performanceMode === 'PASSIVE' ? '不盯盤' : '盯盤'}）
+            </span>
+            <span className="font-mono text-slate-300">
+              未到關鍵位{' '}
+              <b className="text-white">{comprehensiveStats.noTradeReasonCounts.NOT_REACHED}</b> 檔
+            </span>
+            <span className="font-mono text-slate-300">
+              盤前刪單{' '}
+              <b className="text-amber-300">
+                {comprehensiveStats.noTradeReasonCounts.PREMARKET_DELETE}
+              </b>{' '}
+              檔
+            </span>
+            <span className="font-mono text-slate-400">
+              未分類 {comprehensiveStats.noTradeReasonCounts.UNCLASSIFIED} 檔
+            </span>
+            <span className="font-mono text-slate-500">
+              共 {comprehensiveStats.noTradeCount} 檔
+            </span>
           </div>
 
           <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-lg">
