@@ -2655,7 +2655,7 @@ export default function App() {
               )}
             </div>
           ) : viewMode === 'PNL' ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
               {filteredItems.map((item) => {
                 const itemStatus = getItemModeStatus(item);
                 const statusKey = performanceMode === 'PASSIVE' ? 'passiveStatus' : 'status';
@@ -2664,23 +2664,23 @@ export default function App() {
                 return (
                   <div
                     key={item.id}
-                    className="bg-slate-900 border border-slate-800 rounded-2xl px-3 py-2 flex items-center justify-between gap-2 shadow h-full min-h-[84px]"
+                    className="bg-slate-900 border border-slate-800 rounded-2xl px-2.5 py-2 flex items-center justify-between gap-1.5 shadow h-full min-h-[84px]"
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 flex-nowrap">
-                        <span className="font-mono text-base font-bold text-amber-300 bg-amber-500/10 px-2 py-0.5 rounded-lg border border-amber-500/20 shrink-0">
+                      <div className="flex items-center gap-1 flex-nowrap">
+                        <span className="font-mono text-sm font-bold text-amber-300 bg-amber-500/10 px-1.5 py-0.5 rounded-lg border border-amber-500/20 shrink-0">
                           {item.code}
                         </span>
-                        <span className="text-base font-bold text-white truncate">
+                        <span className="text-[15px] font-bold text-white whitespace-nowrap shrink-0">
                           {item.name}
                         </span>
                         <span
-                          className={`px-1.5 py-0.5 rounded text-[11px] font-bold border shrink-0 whitespace-nowrap ${dirInfo.badgeClass}`}
+                          className={`px-1 py-0.5 rounded text-[11px] font-bold border shrink-0 whitespace-nowrap ${dirInfo.badgeClass}`}
                         >
                           {dirInfo.shortLabel}
                         </span>
                       </div>
-                      <div className="mt-1 flex items-center gap-1.5 flex-nowrap">
+                      <div className="mt-1 flex items-center gap-1 flex-nowrap">
                         <span className="text-[11px] font-mono text-slate-400 bg-slate-950 px-1.5 py-0.5 rounded border border-slate-800 shrink-0 whitespace-nowrap">
                           {item.entryPrice}元・{item.lots || 1}張
                         </span>
@@ -2708,7 +2708,7 @@ export default function App() {
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex items-center gap-1 shrink-0">
                       {isAdminMode ? (
                         <>
                           <button
@@ -2718,7 +2718,7 @@ export default function App() {
                                 [statusKey]: itemStatus === 'WIN' ? 'PENDING' : 'WIN'
                               })
                             }
-                            className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition ${
+                            className={`px-2 py-1.5 rounded-lg text-xs font-bold border transition ${
                               itemStatus === 'WIN'
                                 ? 'bg-rose-500 text-white border-rose-400 shadow-md shadow-rose-500/20'
                                 : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-rose-300'
@@ -2733,7 +2733,7 @@ export default function App() {
                                 [statusKey]: itemStatus === 'LOSS' ? 'PENDING' : 'LOSS'
                               })
                             }
-                            className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition ${
+                            className={`px-2 py-1.5 rounded-lg text-xs font-bold border transition ${
                               itemStatus === 'LOSS'
                                 ? 'bg-emerald-500 text-slate-950 border-emerald-400 shadow-md shadow-emerald-500/20'
                                 : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-emerald-300'
@@ -2748,7 +2748,7 @@ export default function App() {
                                 [statusKey]: itemStatus === 'NO_TRADE' ? 'PENDING' : 'NO_TRADE'
                               })
                             }
-                            className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition ${
+                            className={`px-2 py-1.5 rounded-lg text-xs font-bold border transition ${
                               itemStatus === 'NO_TRADE'
                                 ? 'bg-slate-600 text-white border-slate-300 ring-2 ring-slate-400/60'
                                 : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-slate-200'
@@ -2764,7 +2764,7 @@ export default function App() {
                                 setIsAddModalOpen(true);
                               }}
                               title="修改標的"
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-amber-300 hover:bg-slate-800 transition"
+                              className="p-1 rounded-lg text-slate-400 hover:text-amber-300 hover:bg-slate-800 transition"
                             >
                               <Edit3 className="w-4 h-4" />
                             </button>
@@ -2772,7 +2772,7 @@ export default function App() {
                               type="button"
                               onClick={() => handleDeleteItem(item.id)}
                               title="刪除標的"
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-800 transition"
+                              className="p-1 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-800 transition"
                             >
                               <Trash2 className="w-4 h-4" />
                             </button>
