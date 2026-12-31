@@ -1891,6 +1891,58 @@ export default function App() {
     setIsPasteModalOpen(false);
   };
 
+  // 一鍵複製今日標的到剪貼簿（tw-daytrade-targets v1 JSON），供群益 API 介面一鍵匯入。
+  // 僅管理員可用；停損/停利匯出 recalculateRiskLevels 算好的價格，不匯出百分比預設。
+  const handleCopyTargetsForApi = () => {
+    if (!isAdminMode) return;
+    const items = currentDayData.items || [];
+    if (items.length === 0) {
+      showToast(`${selectedDate} 尚無標的可複製`);
+      return;
+    }
+    const payload = {
+      format: 'tw-daytrade-targets',
+      version: 1,
+      source: 'tw-daytrade',
+      date: selectedDate,
+      items: items.map((item) => {
+        const risk = recalculateRiskLevels(item);
+        return {
+          code: String(item.code || '').trim(),
+          name: item.name || '',
+          directions: getNormalizedDirections(item),
+          direction: risk.direction,
+          strategy: item.strategy || '',
+          entryPrice: parseFloat(item.entryPrice) || 0,
+          stopPrice: risk.slPrice,
+          takeProfitPrice: risk.tpPrice,
+          lots: parseFloat(item.lots) || 1
+        };
+      })
+    };
+    const text = JSON.stringify(payload);
+    const done = () =>
+      showToast(`已複製 ${selectedDate} 共 ${items.length} 檔標的，可到 API 介面按「一鍵匯入」`);
+    const fallback = () => {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      document.body.removeChild(ta);
+      if (ok) done();
+      else showToast('複製失敗，請確認瀏覽器剪貼簿權限後再試一次');
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done).catch(fallback);
+    } else {
+      fallback();
+    }
+  };
+
   const handleCopyGroupReport = () => {
     const costLabel = costConfig.includeCost
       ? `已扣手續費${costConfig.feeDiscount}折+稅${costConfig.taxRatePct}%`
@@ -2645,6 +2697,15 @@ export default function App() {
                     className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-medium text-slate-300 transition"
                   >
                     複製前日清單
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleCopyTargetsForApi}
+                    className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-semibold transition"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    一鍵複製今日標的
                   </button>
 
                   <button
