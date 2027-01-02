@@ -49,7 +49,7 @@ import {
 const ADMIN_EMAILS = [
   'a0976246520@gmail.com'
 ];
-const GROUP_PASSCODE = '1219';
+const GROUP_PASSCODE = '5388';
 
 // 您的 Supabase 專案連線設定 (零外部套件依賴，原生 REST API 連線)
 const SUPABASE_URL = 'https://yvojpeixvftxoavswasn.supabase.co';
